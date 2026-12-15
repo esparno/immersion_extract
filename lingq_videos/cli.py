@@ -9,11 +9,11 @@ from pathlib import Path
 
 from .errors import WorkflowError
 from .runs import process_playlist, process_url_batch, process_url_list
+from .languages import TESTED_LANGUAGES, language_code, resolve_profile
 from .settings import (
     CONFIG_FILENAME,
     DEFAULT_MACWHISPER,
     DEFAULT_OUTPUT_DIR,
-    LANGUAGES,
     LAYOUTS,
     MACWHISPER_MODES,
     Options,
@@ -24,6 +24,14 @@ from .tools import ensure_tools
 
 # The folder holding config.ini and youtube_urls.txt.
 PROJECT_DIR = Path(__file__).resolve().parent.parent
+
+
+def _language_argument(value: str) -> str:
+    """Read --language, so that a mistake is explained."""
+    try:
+        return language_code(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -48,9 +56,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--language",
         "-l",
-        default="ko",
-        choices=LANGUAGES,
-        help="Transcript language (default: ko; Spanish: es)",
+        type=_language_argument,
+        metavar="CODE",
+        help="Transcript language code, as YouTube names it: ko, es, fr, ja, pt-BR... "
+        f"(default: the language setting in {CONFIG_FILENAME}). Only ko and es are tested; "
+        "other languages are experimental.",
     )
     parser.add_argument(
         "--output-dir",
@@ -110,7 +120,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Do not pass browser cookies (for public videos that work without login)",
     )
     parser.add_argument(
-        "--force", action="store_true", help="Re-run MacWhisper even if a saved transcript exists"
+        "--force",
+        action="store_true",
+        help="Re-run MacWhisper even if a saved transcript exists, and allow switching a "
+        "folder to a different language",
     )
     return parser
 
@@ -141,6 +154,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.playlist and args.urls is not None:
             raise WorkflowError("Use either a URL-list file or --playlist/--pl, not both")
         settings = load_settings(PROJECT_DIR / CONFIG_FILENAME)
+        language = args.language or settings.language
+        if not language:
+            raise WorkflowError(
+                "No language set. Add a line such as 'language = es' under [output] in "
+                f"{CONFIG_FILENAME}, or pass --language es."
+            )
+        try:
+            profile = resolve_profile(language, settings.languages)
+        except ValueError as exc:
+            raise WorkflowError(f"Cannot use the settings for {language}: {exc}") from exc
         layout = args.layout or (
             settings.playlist_layout if args.playlist else settings.urls_layout
         )
@@ -160,11 +183,13 @@ def main(argv: list[str] | None = None) -> int:
         # Read the inputs before creating anything, so a bad file fails cleanly.
         urls = [] if args.playlist else read_url_file(args.urls or PROJECT_DIR / "youtube_urls.txt")
         options = Options(
-            language=args.language,
+            language=language,
+            profile=profile,
             cookies=[] if args.no_browser_cookies else ["--cookies-from-browser", args.browser],
             force=args.force,
             model=args.model
-            or settings.models.get(args.language)
+            or settings.models.get(language)
+            or settings.models.get(profile.base)
             or settings.models.get("default"),
             macwhisper=args.macwhisper or settings.macwhisper,
             priority=settings.priority,
@@ -174,15 +199,19 @@ def main(argv: list[str] | None = None) -> int:
             retry=args.retry,
             reverse=reverse,
         )
+        if profile.base not in TESTED_LANGUAGES:
+            print(
+                f"Note: only {' and '.join(TESTED_LANGUAGES)} have been tested; "
+                f"{language} is experimental. Check the first results before a long run."
+            )
+        if not profile.has_markers:
+            print(f"Note: no remove_markers set in {CONFIG_FILENAME}; see config.example.ini.")
         base_dir = (args.output_dir or settings.output_dir).expanduser().resolve()
         base_dir.mkdir(parents=True, exist_ok=True)
         if args.playlist:
             return process_playlist(args.playlist, base_dir, options)
         auth = "disabled" if args.no_browser_cookies else f"browser: {args.browser}"
-        print(
-            f"Found {len(urls)} URLs | language={args.language} | "
-            f"folder={base_dir} | cookies={auth}"
-        )
+        print(f"Found {len(urls)} URLs | language={language} | folder={base_dir} | cookies={auth}")
         if layout == "bulk":
             return process_url_batch(urls, base_dir, options, args.batch_name)
         return process_url_list(urls, base_dir, options)

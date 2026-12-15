@@ -7,8 +7,10 @@ FAKE_TOOL_LOG so tests can check what was run.
 
 Environment switches for simulating failures:
     FAKE_MANUAL_FAIL               manual caption downloads fail
+    FAKE_CAPTION_FAIL              downloads of the caption track with this code fail
     FAKE_MW_FAIL_IF_PATH_CONTAINS  transcription fails for matching audio paths
     FAKE_HANG                      video details take 30 seconds, for testing Ctrl+C
+    FAKE_INFO                      JSON of details that replace or add to a video's metadata
     FAKE_LONG_TITLES               videos have long titles of the form "Series. Episode"
     FAKE_METADATA_FAIL             video details fail for links containing this text
     FAKE_AUDIO_FAIL                audio downloads fail for links containing this text
@@ -65,13 +67,15 @@ def video_metadata(url):
     """Build yt-dlp's JSON for a fake video, based on the ID in its URL."""
     kind = next((k for k in VIDEO_KINDS if f"v={k}" in url), "missing")
     vtt = [{"ext": "vtt"}]
-    return {
+    info = {
         "id": kind,
         "title": title_of(kind),
         "webpage_url": url,
         "subtitles": {"ko": vtt, "es-419": vtt} if kind in ("both", "manual") else {},
         "automatic_captions": {"ko": vtt, "es": vtt} if kind in ("both", "auto") else {},
     }
+    # A test can replace or add any of the video's details, such as its caption tracks.
+    return info | json.loads(os.environ.get("FAKE_INFO", "{}"))
 
 
 def download_captions(args):
@@ -82,6 +86,8 @@ def download_captions(args):
         sys.exit(9)
     if not is_auto and os.environ.get("FAKE_MANUAL_FAIL"):
         sys.exit(90)
+    if os.environ.get("FAKE_CAPTION_FAIL") == value_after(args, "--sub-langs"):
+        sys.exit(91)
 
     speech = "AUTOMATIC: Eh, eh, sigo..." if is_auto else "MANUAL: Hola, pues..."
     path = value_after(args, "--output").replace(
@@ -102,7 +108,8 @@ def download_audio(args):
     """Write a placeholder MP3 after checking the requested options."""
     if "--audio-format" not in args or value_after(args, "--audio-format") != "mp3":
         sys.exit(15)
-    if "-f" not in args or value_after(args, "-f") != "bestaudio/best":
+    wanted = "bestaudio[format_note*=original]/bestaudio/best"
+    if "-f" not in args or value_after(args, "-f") != wanted:
         sys.exit(16)
     path = value_after(args, "--output").replace("%(ext)s", "mp3")
     pathlib.Path(path).write_bytes(b"FAKE MP3")

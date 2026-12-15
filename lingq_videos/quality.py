@@ -20,6 +20,7 @@ def audit(
     srt: str,
     audio_ms: int | None = None,
     auto_captions: bool = False,
+    count_words: bool = True,
 ) -> dict[str, Any]:
     """Check that the SRT matches the cues, and collect warnings to review."""
     round_trip = parse_srt(srt)
@@ -28,7 +29,8 @@ def audit(
     last_speech = max(x["end"] for x in cues)
     estimated_words = sum(len(x["text"].split()) for x in cues)
     warnings = []
-    if estimated_words > MAX_LESSON_WORDS:
+    # Without spaces between words there is nothing to count, so there is no estimate.
+    if count_words and estimated_words > MAX_LESSON_WORDS:
         warnings.append(
             f"More than {MAX_LESSON_WORDS:,} space-delimited words; LingQ may split the lesson. "
             "This is an estimate, especially for Korean."

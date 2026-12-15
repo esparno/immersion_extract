@@ -25,6 +25,7 @@ from .files import (
     utc_now,
     write_json,
 )
+from .languages import same_language
 from .names import MAX_NAME_BYTES, byte_size, shorten_title
 from .renaming import PENDING_FILE, finalize_names, load_pending
 from .settings import Options
@@ -36,14 +37,29 @@ OLD_VIDEO_MARKERS = ("youtube_url.txt",)
 OLD_PLAYLIST_MARKERS = ("Reports/_playlist_config.json", "Reports/_playlist_report.json")
 
 
-def check_language(saved: dict[str, Any], language: str, folder: Path) -> None:
-    """Stop before mixing two languages in one folder."""
+def check_language(saved: dict[str, Any], language: str, folder: Path, force: bool = False) -> None:
+    """Stop before mixing two languages in one folder, unless --force says to switch.
+
+    Codes for the same language, such as "es" and "es-mx", don't count as different.
+    """
     previous = saved.get("language")
-    if previous and previous != language:
-        raise WorkflowError(
-            f"{folder} already contains {previous} transcripts; "
-            f"choose a different --output-dir for {language}"
+    if previous and not same_language(str(previous), language):
+        if not force:
+            raise WorkflowError(
+                f"{folder} already contains {previous} transcripts. Use the same language, "
+                f"choose a different --output-dir for {language}, or use --force to switch "
+                "the folder to the new language."
+            )
+        print(
+            f"Switching {folder.name} from {previous} to {language}; "
+            "saved captions and transcripts will be redone.",
+            flush=True,
         )
+
+
+def folder_suffix(options: Options) -> str:
+    """What a folder's name ends with when each variant of the language gets its own folder."""
+    return f"__{options.profile.code}" if options.profile.separate else ""
 
 
 def check_layout(folder: Path, old_markers: tuple[str, ...]) -> None:
@@ -61,15 +77,19 @@ def already_processed(report: dict[str, Any], language: str, retry: bool = False
     Failed and partly successful episodes count too, unless retry is set.
     """
     finished = ("complete",) if retry else ("complete", "partial", "failed")
-    return report.get("status") in finished and report.get("language") == language
+    return report.get("status") in finished and same_language(
+        str(report.get("language") or ""), language
+    )
 
 
-def already_processed_url(url: str, base_dir: Path, language: str, retry: bool) -> bool:
+def already_processed_url(
+    url: str, base_dir: Path, language: str, retry: bool, suffix: str = ""
+) -> bool:
     """True if this video's folder holds a finished report from an earlier run."""
     video_id = youtube.video_id_from_url(url)
     if not video_id:
         return False
-    for folder in base_dir.glob(f"*__{slug(video_id)}"):
+    for folder in base_dir.glob(f"*__{slug(video_id)}{suffix}"):
         report = read_saved_json(folder / EXTRAS_FOLDER / REPORT_FILE)
         if already_processed(report, language, retry):
             return True
@@ -295,12 +315,16 @@ def process_collection(
     """
     extras = folder / EXTRAS_FOLDER
     state_file = extras / "folder.json"
-    check_language(read_saved_json(state_file), options.language, folder)
+    saved_state = read_saved_json(state_file)
+    check_language(saved_state, options.language, folder, options.force)
     extras.mkdir(parents=True, exist_ok=True)
     if options.layout == "bulk":
         (folder / BULK_FOLDER).mkdir(exist_ok=True)
     # Written before processing, so an interrupted run still records its language.
-    write_json(state_file, {"language": options.language})
+    # A folder keeps the code it was made with when the new one is for the same language.
+    kept = saved_state.get("language")
+    same = kept and same_language(str(kept), options.language)
+    write_json(state_file, {"language": kept if same else options.language})
     names_file = extras / "filenames.json"
     names = load_episode_names(names_file)
     pending_file = extras / PENDING_FILE
@@ -340,11 +364,12 @@ def process_video(url: str, base_dir: Path, options: Options) -> dict[str, Any]:
     video_id = slug(str(info["id"]))
     title = clean_title(info.get("title"), UNTITLED_VIDEO)
     # The ID suffix finds the same folder again even if the video is renamed.
-    existing = sorted(f for f in base_dir.glob(f"*__{video_id}") if f.is_dir())
-    folder = existing[0] if existing else base_dir / f"{slug(title)}__{video_id}"
+    suffix = folder_suffix(options)
+    existing = sorted(f for f in base_dir.glob(f"*__{video_id}{suffix}") if f.is_dir())
+    folder = existing[0] if existing else base_dir / f"{slug(title)}__{video_id}{suffix}"
     check_layout(folder, OLD_VIDEO_MARKERS)
     saved = read_saved_json(folder / EXTRAS_FOLDER / REPORT_FILE)
-    check_language(saved, options.language, folder)
+    check_language(saved, options.language, folder, options.force)
     stem = str(saved.get("filename_stem") or shorten_title(title))
     folder.mkdir(parents=True, exist_ok=True)
     video_url = str(info.get("webpage_url") or url)
@@ -361,8 +386,9 @@ def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int
     title = clean_title(info.get("title"), "YouTube Playlist")
     # Reuse an existing playlist folder by ID even if YouTube renamed the playlist.
     # The ID suffix prevents collisions between identically named playlists.
-    existing = sorted(p for p in base_dir.glob(f"*__{playlist_id}") if p.is_dir())
-    folder = existing[0] if existing else base_dir / f"{slug(title)}__{playlist_id}"
+    suffix = folder_suffix(options)
+    existing = sorted(p for p in base_dir.glob(f"*__{playlist_id}{suffix}") if p.is_dir())
+    folder = existing[0] if existing else base_dir / f"{slug(title)}__{playlist_id}{suffix}"
     check_layout(folder, OLD_PLAYLIST_MARKERS)
     extra = {"playlist_id": playlist_id, "playlist_url": playlist_url}
     return process_collection(folder, title, episodes, options, extra)
@@ -393,7 +419,9 @@ def process_url_batch(
         if video_id := youtube.video_id_from_url(url):
             episode["id"] = video_id
         episodes.append(episode)
-    return process_collection(base_dir / name, name, episodes, options, {}, known_info)
+    return process_collection(
+        base_dir / f"{name}{folder_suffix(options)}", name, episodes, options, {}, known_info
+    )
 
 
 def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
@@ -407,7 +435,9 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     for i, url in enumerate(ordered, 1):
         label = f"[{i}/{len(urls)}]"
         if options.limit:
-            done = already_processed_url(url, base_dir, options.language, options.retry)
+            done = already_processed_url(
+                url, base_dir, options.language, options.retry, folder_suffix(options)
+            )
             action = apply_limit(tally, options, label, done, url)
             if action == "skip":
                 continue

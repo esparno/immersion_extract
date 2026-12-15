@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import helpers
+from helpers import profile_for
 
 from lingq_videos import (
     quality,
@@ -19,6 +20,7 @@ from lingq_videos import (
     errors,
     files,
     grouping,
+    languages,
     macwhisper,
     names as naming,
     runs,
@@ -27,6 +29,17 @@ from lingq_videos import (
     tools,
     youtube,
 )
+
+
+def options_for(language, config):
+    """Options for a language, with the language settings in some config.ini text."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "config.ini"
+        path.write_text(config, encoding="utf-8")
+        profile = languages.resolve_profile(language, settings.load_settings(path).languages)
+    return settings.Options(
+        language, [], False, None, "never", ("manual",), "srt", "bulk", profile=profile
+    )
 
 
 class TempDirTestCase(unittest.TestCase):
@@ -137,22 +150,10 @@ class MetadataTests(unittest.TestCase):
         ]
         for info, language, expected in cases:
             with self.subTest(info=info):
-                self.assertEqual(youtube.select_subtitle(info, language, "manual"), expected)
+                profile = profile_for(language)
+                self.assertEqual(youtube.select_subtitle(info, profile, "manual"), expected)
         with self.assertRaises(errors.WorkflowError):
-            youtube.select_subtitle({}, "ko", "other")
-
-    def test_an_unsupported_language_is_an_error_not_korean(self):
-        info = {"subtitles": {"ko": [{"ext": "vtt"}], "fr": [{"ext": "vtt"}]}}
-
-        with self.assertRaisesRegex(errors.WorkflowError, "Unsupported language: fr"):
-            youtube.select_subtitle(info, "fr", "manual")
-
-    def test_every_supported_language_is_set_up_everywhere(self):
-        # Adding a language means adding it to each of these tables.
-        languages = set(settings.LANGUAGES)
-
-        self.assertEqual(set(youtube.CAPTION_PREFERENCES), languages)
-        self.assertEqual(set(grouping.GROUPING), languages)
+            youtube.select_subtitle({}, profile_for("ko"), "other")
 
     def test_titles_are_tidied_and_given_a_default(self):
         self.assertEqual(files.clean_title("  Two   words \n here ", "x"), "Two words here")
@@ -193,6 +194,41 @@ class SavedStateTests(TempDirTestCase):
 
         with self.assertRaises(errors.WorkflowError):
             runs.choose_episode_stem("abc", "Title", names)
+
+    def test_codes_for_the_same_language_do_not_conflict(self):
+        for saved, wanted in (("es", "es-MX"), ("es-419", "es"), ("pt-br", "pt-PT"), ("ko", "KO")):
+            with self.subTest(saved=saved, wanted=wanted):
+                runs.check_language({"language": saved}, wanted, self.dir)
+
+    def test_a_different_language_conflicts_unless_forced(self):
+        saved = {"language": "ko"}
+
+        with self.assertRaisesRegex(errors.WorkflowError, "--force"):
+            runs.check_language(saved, "es", self.dir)
+        with self.assertRaisesRegex(errors.WorkflowError, "different --output-dir"):
+            runs.check_language(saved, "es-mx", self.dir)
+        with patch("builtins.print") as printed:
+            runs.check_language(saved, "es", self.dir, force=True)  # no error
+        self.assertIn("Switching", printed.call_args.args[0])
+        with patch("builtins.print") as printed:
+            runs.check_language(saved, "ko-kr", self.dir, force=True)  # same language: no message
+        printed.assert_not_called()
+        runs.check_language({}, "es", self.dir)  # a new folder has no language yet
+
+    def test_already_processed_counts_the_same_language_under_another_code(self):
+        done = {"status": "complete", "language": "es"}
+
+        self.assertTrue(runs.already_processed(done, "es-MX"))
+        self.assertTrue(runs.already_processed({**done, "language": "es-419"}, "es"))
+        self.assertFalse(runs.already_processed(done, "ko"))
+        self.assertFalse(runs.already_processed({"status": "complete"}, "es"))
+
+    def test_a_variant_kept_separate_has_its_code_at_the_end_of_its_folder_name(self):
+        separate = options_for("zh-hans", "[languages]\nseparate_variants = zh\n")
+        together = options_for("pt-br", "[languages]\nseparate_variants = zh\n")
+
+        self.assertEqual(runs.folder_suffix(separate), "__zh-hans")
+        self.assertEqual(runs.folder_suffix(together), "")
 
     def test_language_and_old_layout_checks(self):
         runs.check_language({}, "ko", self.dir)
@@ -259,10 +295,13 @@ class TranscriptErrorTests(unittest.TestCase):
             "1\n00:00:01,000 --> 00:00:02,000\n[music]\n\n2\n00:00:03,000 --> 00:00:04,000\nHola\n"
         )
         self.assertEqual(
-            subtitles.parse_srt(source), [{"start": 3000, "end": 4000, "text": "Hola"}]
+            subtitles.parse_srt(source, cleanup=profile_for("es").cleanup),
+            [{"start": 3000, "end": 4000, "text": "Hola"}],
         )
         with self.assertRaises(errors.WorkflowError):
-            subtitles.parse_srt("1\n00:00:01,000 --> 00:00:02,000\n[music]\n")  # nothing spoken
+            subtitles.parse_srt(
+                "1\n00:00:01,000 --> 00:00:02,000\n[music]\n", cleanup=profile_for("es").cleanup
+            )  # nothing spoken
 
     def test_macwhisper_json_problems(self):
         bad = [
@@ -278,8 +317,7 @@ class TranscriptErrorTests(unittest.TestCase):
 
     def test_grouping_and_audit_refuse_inconsistent_input(self):
         cues = [{"start": 0, "end": 1000, "text": "Hola"}]
-        with self.assertRaises(errors.WorkflowError):
-            grouping.group_macwhisper_cues(cues, "fr")
+        self.assertEqual(grouping.group_macwhisper_cues(cues, profile_for("fr")), cues)
         with self.assertRaises(errors.WorkflowError):
             subtitles.validate_cues([])
         other = subtitles.render_srt([{"start": 0, "end": 1000, "text": "Adios"}])
@@ -293,7 +331,7 @@ class TranscriptErrorTests(unittest.TestCase):
             {"start": 0, "end": 1000, "text": "x" * 200},
         ]
 
-        self.assertEqual(grouping.count_overlong_cues(cues, "es"), 2)
+        self.assertEqual(grouping.count_overlong_cues(cues, profile_for("es")), 2)
 
 
 class ToolTests(TempDirTestCase):

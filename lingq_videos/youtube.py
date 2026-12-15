@@ -14,15 +14,11 @@ from urllib.parse import quote
 from . import tools
 from .errors import WorkflowError
 from .files import clean_title, is_valid_file
+from .languages import LanguageProfile, base_language
 
 
 # The two kinds of YouTube captions.
 CAPTION_KINDS = ("manual", "auto")
-# Caption track names to look for, best first, for each supported language.
-CAPTION_PREFERENCES = {
-    "es": ("es", "es-419", "es-MX", "es-US", "es-ES"),
-    "ko": ("ko", "ko-KR"),
-}
 VIDEO_ID_RE = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/)([A-Za-z0-9_-]+)")
 
 
@@ -43,23 +39,115 @@ def get_info(url: str, cookie_args: list[str]) -> dict[str, Any]:
     return info
 
 
-def select_subtitle(info: dict[str, Any], language: str, kind: str) -> str | None:
-    """Select the best existing track for a language, separately for manual and auto."""
-    if kind not in CAPTION_KINDS:
-        raise WorkflowError(f"Unsupported caption kind: {kind}")
+def _tracks(info: dict[str, Any], kind: str) -> dict[str, Any]:
+    """The caption tracks of one kind that have files to download."""
     tracks = info.get("subtitles" if kind == "manual" else "automatic_captions") or {}
     if not isinstance(tracks, dict):
+        return {}
+    return {key: formats for key, formats in tracks.items() if formats}
+
+
+def _original_caption(
+    info: dict[str, Any], tracks: dict[str, Any], base: str, kind: str
+) -> str | None:
+    """The track in the language of the video itself, when YouTube makes that clear.
+
+    Automatic captions mark it with "-orig" (as in "ko-orig"). Manual captions don't, so it is
+    the track that is named exactly as the video's own language.
+    """
+    if kind == "auto":
+        return next(
+            (k for k in tracks if k.lower().endswith("-orig") and base_language(k) == base), None
+        )
+    spoken = str(info.get("language") or "").lower()
+    return next((k for k in tracks if k.lower() == spoken and base_language(k) == base), None)
+
+
+def plan_captions(
+    info: dict[str, Any], profile: LanguageProfile, kind: str
+) -> tuple[str | None, str | None]:
+    """Choose the caption track to use and, if the profile asks for it, one more to keep.
+
+    The tracks are tried in this order: the profile's own variants, then the language's code,
+    then its plain code, then any other track in the same language.
+    """
+    if kind not in CAPTION_KINDS:
+        raise WorkflowError(f"Unsupported caption kind: {kind}")
+    tracks = _tracks(info, kind)
+    by_lower = {key.lower(): key for key in tracks}
+    ranked = [
+        by_lower[code.lower()]
+        for code in dict.fromkeys((*profile.caption_variants, profile.youtube_code, profile.base))
+        if code.lower() in by_lower
+    ]
+    ranked += [k for k in tracks if base_language(k) == profile.base and k not in ranked]
+    original = _original_caption(info, tracks, profile.base, kind)
+    chosen = original if profile.prefer_original and original else next(iter(ranked), None)
+    extra = None
+    if profile.save_both and chosen:
+        other = original if chosen != original else next((k for k in ranked if k != original), None)
+        extra = other if other != chosen else None
+    return chosen, extra
+
+
+def select_subtitle(info: dict[str, Any], profile: LanguageProfile, kind: str) -> str | None:
+    """Select the best existing track for a language, separately for manual and auto."""
+    return plan_captions(info, profile, kind)[0]
+
+
+def caption_hint(info: dict[str, Any], profile: LanguageProfile) -> str | None:
+    """A message for when a video has captions but none in the language that was asked for."""
+    if any(select_subtitle(info, profile, kind) for kind in CAPTION_KINDS):
         return None
-    if language not in CAPTION_PREFERENCES:
-        raise WorkflowError(f"Unsupported language: {language}")
-    for target in CAPTION_PREFERENCES[language]:
-        for key, formats in tracks.items():
-            if key.lower() == target.lower() and formats:
-                return key
-    for key, formats in tracks.items():
-        if key.lower().startswith(language.lower() + "-") and formats:
-            return key
-    return None
+    # Automatic captions are offered in about a hundred languages, so only list the manual
+    # tracks and the video's own language.
+    available = sorted(
+        {*_tracks(info, "manual")}
+        | {key for key in _tracks(info, "auto") if key.lower().endswith("-orig")}
+    )
+    if not available:
+        return None
+    return (
+        f'No captions in "{profile.code}". This video has: {", ".join(available)}. If YouTube '
+        f"uses a different code for it, set youtube_code under [languages.{profile.code}] "
+        "in config.ini."
+    )
+
+
+def spoken_languages(info: dict[str, Any]) -> set[str]:
+    """The languages the video's audio seems to be in, as base codes; empty if unknown."""
+    audio = [
+        f
+        for f in info.get("formats") or []
+        if isinstance(f, dict)
+        and f.get("vcodec") == "none"
+        and f.get("acodec") not in (None, "none")
+    ]
+    originals = {
+        base_language(str(f["language"]))
+        for f in audio
+        if f.get("language") and "original" in str(f.get("format_note") or "").lower()
+    }
+    if originals:
+        return originals
+    found = {base_language(str(info["language"]))} if info.get("language") else set()
+    found |= {
+        base_language(key)
+        for key in (info.get("automatic_captions") or {})
+        if str(key).lower().endswith("-orig")
+    }
+    return found or {base_language(str(f["language"])) for f in audio if f.get("language")}
+
+
+def language_warning(info: dict[str, Any], profile: LanguageProfile) -> str | None:
+    """A message for when the video's audio seems to be in a different language."""
+    spoken = spoken_languages(info)
+    if not spoken or profile.base in spoken:
+        return None
+    return (
+        f'Note: this video seems to be in {", ".join(sorted(spoken))}, not "{profile.code}". '
+        "The transcript may not be in the language you asked for."
+    )
 
 
 def download_mp3(url: str, folder: Path, cookies: list[str], filename: str) -> Path:
@@ -83,7 +171,8 @@ def download_mp3(url: str, folder: Path, cookies: list[str], filename: str) -> P
                 "--no-warnings",
                 *cookies,
                 "-f",
-                "bestaudio/best",
+                # The video's own audio, not a dubbed track, when YouTube says which that is.
+                "bestaudio[format_note*=original]/bestaudio/best",
                 "--extract-audio",
                 "--audio-format",
                 "mp3",

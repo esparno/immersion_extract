@@ -15,19 +15,19 @@ from pathlib import Path
 
 from .errors import ProRequiredError, WorkflowError
 from .files import is_valid_file
-from .subtitles import Cue, parse_macwhisper_json, parse_srt
+from .subtitles import NO_CLEANUP, Cleanup, Cue, parse_macwhisper_json, parse_srt
 
 
-def read_transcript(path: Path) -> list[Cue]:
+def read_transcript(path: Path, cleanup: Cleanup = NO_CLEANUP) -> list[Cue]:
     """Read saved MacWhisper output, either JSON or SRT."""
     text = path.read_text(encoding="utf-8-sig")
     if path.suffix == ".srt":
-        return parse_srt(text, repair=True)
+        return parse_srt(text, repair=True, cleanup=cleanup)
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
         raise WorkflowError("MacWhisper returned invalid JSON") from exc
-    return parse_macwhisper_json(data)
+    return parse_macwhisper_json(data, cleanup)
 
 
 def run_mw(command: list[str]) -> tuple[int, str]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+from dataclasses import dataclass
 from typing import Any, TypedDict
 
 from .errors import WorkflowError
@@ -13,27 +14,20 @@ SRT_TIME_RE = re.compile(
     r"^(\d{2,}):(\d{2}):(\d{2})[,\.](\d{3})\s*-->\s*"
     r"(\d{2,}):(\d{2}):(\d{2})[,\.](\d{3})(?:\s+.*)?$"
 )
-# These are labels, not naturally spoken text. General words and repeats are kept.
-OBVIOUS_SPEAKER_RE = re.compile(
-    r"^\s*(?:[-–—]\s*)?(?:speaker|hablante|locutor|locutora|화자)\s*"
-    r"(?:#?\s*\d+|[A-Z])\s*[:：-]\s*",
-    re.IGNORECASE,
-)
-FULL_STAGE_DIRECTIONS = {
-    "[music]",
-    "[applause]",
-    "[laughter]",
-    "[música]",
-    "[aplausos]",
-    "[risas]",
-    "[음악]",
-    "[박수]",
-    "[웃음]",
-    "(music)",
-    "(música)",
-    "♪",
-    "♫",
-}
+
+
+@dataclass(frozen=True)
+class Cleanup:
+    """What to remove from subtitle text: labels, not naturally spoken text.
+
+    The lists come from config.ini. General words and repeats are always kept.
+    """
+
+    markers: frozenset[str]  # a whole line that is only one of these, lowercase
+    speaker_label: re.Pattern[str] | None  # the start of a line such as "Speaker 1:"
+
+
+NO_CLEANUP = Cleanup(frozenset(), None)
 
 # Speech recognition occasionally stamps a word or comma slightly wrong. Errors up to
 # MAX_TIMING_JITTER_MS are repaired; anything larger is treated as bad output.
@@ -66,8 +60,8 @@ def srt_timestamp(ms: int) -> str:
     return f"{hours:02}:{minutes:02}:{seconds:02},{millis:03}"
 
 
-def prepare_text(raw_text: str) -> str:
-    """Strip subtitle markup, speaker labels and [music]-style markers only.
+def prepare_text(raw_text: str, cleanup: Cleanup = NO_CLEANUP) -> str:
+    """Strip subtitle markup, and the speaker labels and [music]-style markers in `cleanup`.
 
     Spoken words are never corrected or deduplicated.
     """
@@ -78,15 +72,16 @@ def prepare_text(raw_text: str) -> str:
             r"</?(?:i|b|u|font|c|v|ruby|rt)(?:\.[^>]*)?(?:\s+[^>]*)?>", "", line, flags=re.I
         )
         line = html.unescape(line).strip()
-        line = OBVIOUS_SPEAKER_RE.sub("", line).strip()
-        if line.casefold() in FULL_STAGE_DIRECTIONS:
+        if cleanup.speaker_label:
+            line = cleanup.speaker_label.sub("", line).strip()
+        if line.casefold() in cleanup.markers:
             continue
         if line:
             lines.append(line)
     return " ".join(lines)
 
 
-def parse_srt(source: str, *, repair: bool = False) -> list[Cue]:
+def parse_srt(source: str, *, repair: bool = False, cleanup: Cleanup = NO_CLEANUP) -> list[Cue]:
     """Read SRT text into cues, optionally repairing speech recognition timing glitches."""
     cues = []
     source = source.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
@@ -102,7 +97,7 @@ def parse_srt(source: str, *, repair: bool = False) -> list[Cue]:
         data = SRT_TIME_RE.match(lines[timing_idx].strip()).groups()
         start = milliseconds(*data[:4])
         end = milliseconds(*data[4:])
-        text = prepare_text("\n".join(lines[timing_idx + 1 :]))
+        text = prepare_text("\n".join(lines[timing_idx + 1 :]), cleanup)
         if text:
             cues.append({"start": start, "end": end, "text": text})
     if repair:
@@ -129,7 +124,7 @@ def repair_timing_jitter(cues: list[Cue]) -> int:
     return len(changed)
 
 
-def parse_macwhisper_json(data: dict[str, Any]) -> list[Cue]:
+def parse_macwhisper_json(data: dict[str, Any], cleanup: Cleanup = NO_CLEANUP) -> list[Cue]:
     """Turn MacWhisper's JSON segments into cleaned, validated cues."""
     raw = data.get("segments")
     if not isinstance(raw, list) or not raw:
@@ -143,7 +138,7 @@ def parse_macwhisper_json(data: dict[str, Any]) -> list[Cue]:
         except (ValueError, TypeError, KeyError) as exc:
             raise WorkflowError(f"MacWhisper segment #{idx + 1} has invalid timing") from exc
         # The speaker is kept apart from the text and never copied into the subtitles.
-        text = prepare_text(seg.get("text", ""))
+        text = prepare_text(seg.get("text", ""), cleanup)
         if text:
             cue = {"start": start, "end": end, "text": text}
             # Store speaker identity only in memory while grouping, never in an
