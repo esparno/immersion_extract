@@ -338,4 +338,4 @@ Tests cover transcript parsing and grouping, source separation, Spanish and Kore
 
 ## Responsible use
 
-Only download and process content you have permission to use. Respect copyright, platform terms and access restrictions. Keep downloaded media, transcripts and personal URL lists out of the repository. The project does not include a software license yet; the repository owner should choose one before offering the code for public reuse.
+Only download and process content you have permission to use. Respect copyright, platform terms and access restrictions. Keep downloaded media, transcripts and personal URL lists out of the repository. This project is licensed under the [MIT License](LICENSE).

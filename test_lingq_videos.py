@@ -148,6 +148,54 @@ class UnitTests(unittest.TestCase):
         grouped = lingq.group_macwhisper_cues(source,'es')
         self.assertEqual(grouped,source)
 
+    def test_prepare_text_strips_markup_and_stage_directions(self):
+        self.assertEqual(lingq.prepare_text('<i>italics</i>'), 'italics')
+        self.assertEqual(lingq.prepare_text('<b>bold</b> <u>underline</u>'), 'bold underline')
+        self.assertEqual(lingq.prepare_text('{\\an8}positioned'), 'positioned')
+        self.assertEqual(lingq.prepare_text('line one\\Nline two'), 'line one line two')
+        self.assertEqual(lingq.prepare_text('caf&eacute; &amp; tea'), 'café & tea')
+        self.assertEqual(lingq.prepare_text('[music]'), '')
+        self.assertEqual(lingq.prepare_text('[MUSIC]'), '')
+        self.assertEqual(lingq.prepare_text('♪'), '')
+        self.assertEqual(lingq.prepare_text('[music]\nHello'), 'Hello')
+        self.assertEqual(lingq.prepare_text('Speaker 1: Hello'), 'Hello')
+        self.assertEqual(lingq.prepare_text('HABLANTE A: Hola'), 'Hola')
+
+    def test_slug_sanitizes_path_unsafe_chars_and_caps_length(self):
+        self.assertEqual(lingq.slug('Title: A/B'), 'Title A B')
+        self.assertEqual(lingq.slug('  hello  '), 'hello')
+        self.assertEqual(lingq.slug('...'), 'Untitled')
+        self.assertEqual(lingq.slug('   '), 'Untitled')
+        self.assertEqual(lingq.slug('a' * 90), 'a' * 88)
+        self.assertEqual(lingq.slug('a' * 87 + ' ' + 'b' * 10), 'a' * 87)
+        self.assertEqual(lingq.slug('오늘의 이야기'), '오늘의 이야기')
+
+    def test_audit_warning_thresholds(self):
+        def make_audit(text, start=0, end=1000, audio_ms=None):
+            cues = [{'start': start, 'end': end, 'text': text}]
+            return lingq.audit(cues, lingq.render_srt(cues), lingq.render_txt(cues), audio_ms=audio_ms)
+
+        self.assertEqual(make_audit('Hello world')['warnings'], [])
+
+        self.assertTrue(any('6,000' in w for w in
+                            make_audit(' '.join(f'w{i}' for i in range(6001)))['warnings']))
+        self.assertFalse(any('6,000' in w for w in
+                             make_audit(' '.join(f'w{i}' for i in range(6000)))['warnings']))
+
+        # Trailing silence: last speech ends very early relative to a 10-minute audio
+        self.assertTrue(any('before the audio' in w for w in
+                            make_audit('Hello', end=10000, audio_ms=600000)['warnings']))
+        self.assertFalse(any('before the audio' in w for w in
+                             make_audit('Hello', end=580000, audio_ms=600000)['warnings']))
+
+        # Late start: first cue begins well past the 15% threshold
+        self.assertTrue(any('unusually late' in w for w in
+                            make_audit('Hello', start=100000, end=101000, audio_ms=600000)['warnings']))
+
+        # No timing warnings when audio duration is unknown or under the 60 s gate
+        self.assertEqual(make_audit('Hello', audio_ms=None)['warnings'], [])
+        self.assertEqual(make_audit('Hello', audio_ms=30000)['warnings'], [])
+
 class EndToEndFakeTests(unittest.TestCase):
     def setup_fake(self, root):
         bin_dir = root / 'bin'; bin_dir.mkdir()

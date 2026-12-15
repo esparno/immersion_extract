@@ -163,9 +163,6 @@ class PlaylistTests(unittest.TestCase):
         self.assertEqual(report['sources']['MACWHISPER']['status'],'failed')
         self.assertEqual(report['status'],'partial')
 
-if __name__=='__main__':
-    unittest.main(verbosity=2)
-
 class PlaylistMetadataTests(unittest.TestCase):
     def test_title_collisions_are_stable(self):
         from lingq_videos import choose_episode_stem
@@ -189,3 +186,6 @@ class PlaylistMetadataTests(unittest.TestCase):
             with patch.object(module,'get_playlist_info',return_value=(info, entries)):
                 with self.assertRaisesRegex(module.WorkflowError,'already contains ko transcripts'):
                     module.process_playlist('https://example.com/pl',base,'es',[],False,None)
+
+if __name__=='__main__':
+    unittest.main(verbosity=2)
