@@ -21,6 +21,7 @@ from lingq_videos import (
     grouping,
     macwhisper,
     runs,
+    settings,
     subtitles,
     tools,
     youtube,
@@ -139,6 +140,33 @@ class MetadataTests(unittest.TestCase):
         with self.assertRaises(errors.WorkflowError):
             youtube.select_subtitle({}, "ko", "other")
 
+    def test_an_unsupported_language_is_an_error_not_korean(self):
+        info = {"subtitles": {"ko": [{"ext": "vtt"}], "fr": [{"ext": "vtt"}]}}
+
+        with self.assertRaisesRegex(errors.WorkflowError, "Unsupported language: fr"):
+            youtube.select_subtitle(info, "fr", "manual")
+
+    def test_every_supported_language_is_set_up_everywhere(self):
+        # Adding a language means adding it to each of these tables.
+        languages = set(settings.LANGUAGES)
+
+        self.assertEqual(set(youtube.CAPTION_PREFERENCES), languages)
+        self.assertEqual(set(grouping.GROUPING), languages)
+
+    def test_titles_are_tidied_and_given_a_default(self):
+        self.assertEqual(files.clean_title("  Two   words \n here ", "x"), "Two words here")
+        self.assertEqual(files.clean_title("", "Fallback"), "Fallback")
+        self.assertEqual(files.clean_title(None, "Fallback"), "Fallback")
+
+    def test_long_names_use_one_shared_limit(self):
+        self.assertEqual(len(files.slug("a" * 500)), files.MAX_NAME_LENGTH)
+        names = {"x": "a" * files.MAX_NAME_LENGTH}
+
+        stem = runs.choose_episode_stem("abc", "a" * 500, names)
+
+        self.assertLessEqual(len(stem), files.MAX_NAME_LENGTH)
+        self.assertTrue(stem.endswith(" [abc]"))
+
 
 class SavedStateTests(TempDirTestCase):
     def test_saved_json_must_be_readable_and_an_object(self):
@@ -173,6 +201,40 @@ class SavedStateTests(TempDirTestCase):
         runs.check_layout(self.dir, ("MP3",))
         with self.assertRaises(errors.WorkflowError):
             runs.check_layout(self.dir, ("Reports",))
+
+    def test_old_layout_is_recognized_only_by_files_a_video_title_cannot_make(self):
+        # Folders and files a new-layout video could have if its title were "audio",
+        # "Reports", "MP3", "ko" or "es".
+        for name in ("Reports", "MP3", "ko", "es"):
+            (self.dir / name).mkdir()
+        (self.dir / "audio.mp3").write_text("x")
+
+        runs.check_layout(self.dir, runs.OLD_VIDEO_MARKERS)
+        runs.check_layout(self.dir, runs.OLD_PLAYLIST_MARKERS)
+
+        (self.dir / "youtube_url.txt").write_text("x")
+        (self.dir / "Reports" / "_playlist_config.json").write_text("{}")
+        with self.assertRaises(errors.WorkflowError):
+            runs.check_layout(self.dir, runs.OLD_VIDEO_MARKERS)
+        with self.assertRaises(errors.WorkflowError):
+            runs.check_layout(self.dir, runs.OLD_PLAYLIST_MARKERS)
+
+    def test_the_limit_rules_are_the_same_for_every_kind_of_run(self):
+        options = settings.Options(
+            "ko", [], False, None, "never", ("manual",), "srt", "bulk", limit=2
+        )
+        forced = settings.Options(
+            "ko", [], True, None, "never", ("manual",), "srt", "bulk", limit=2
+        )
+        tally = runs.Tally()
+
+        self.assertEqual(runs.apply_limit(tally, options, "[1/9]", True, "a"), "skip")
+        self.assertEqual(tally.skipped, 1)
+        self.assertEqual(runs.apply_limit(tally, options, "[2/9]", False, "b"), "run")
+        tally.processed = 2
+        self.assertEqual(runs.apply_limit(tally, options, "[3/9]", False, "c"), "stop")
+        # A forced run doesn't skip finished videos, but still stops at the limit.
+        self.assertEqual(runs.apply_limit(tally, forced, "[4/9]", True, "d"), "stop")
 
     def test_already_processed_depends_on_status_language_and_retry(self):
         failed = {"status": "failed", "language": "ko"}

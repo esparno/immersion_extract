@@ -134,12 +134,12 @@ class SingleVideoTests(SingleVideoTestCase):
     def test_old_layout_folder_is_left_untouched(self):
         folder = self.out / "Earlier__both"
         folder.mkdir(parents=True)
-        (folder / "audio.mp3").write_bytes(b"EXISTING MP3")
+        (folder / "youtube_url.txt").write_text("Title: Earlier\nURL: x\n")
 
         result = self.run_script(self.write_urls("both", "manual"), expect=1)
 
         self.assertIn("old layout", result.stderr)
-        self.assertEqual([f.name for f in folder.iterdir()], ["audio.mp3"])
+        self.assertEqual([f.name for f in folder.iterdir()], ["youtube_url.txt"])
         self.assertTrue((self.video_folder("manual") / f"{STEM}.srt").is_file())
 
     def test_refuses_a_second_language_in_the_same_folder(self):

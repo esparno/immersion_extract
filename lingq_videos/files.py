@@ -12,6 +12,11 @@ from typing import Any
 from .errors import WorkflowError
 
 
+MAX_NAME_LENGTH = 88  # longest file or folder name made from a title
+UNTITLED_VIDEO = "Untitled Video"
+REPORT_FILE = "report.json"  # an episode's report, and a run's summary
+
+
 def utc_now() -> str:
     """Return the current UTC time as an ISO 8601 string, for reports."""
     return datetime.now(timezone.utc).isoformat()
@@ -23,11 +28,16 @@ def is_valid_file(path: Path) -> bool:
 
 
 def slug(text: str) -> str:
-    """Turn a title into a safe file or folder name of up to 88 characters."""
+    """Turn a title into a safe file or folder name of up to MAX_NAME_LENGTH characters."""
     text = unicodedata.normalize("NFC", text)
     text = re.sub(r"[/\\\x00-\x1f:<>|?*\"]", " ", text)
     text = re.sub(r"\s+", " ", text).strip(" .")
-    return text[:88].rstrip(" .") or "Untitled"
+    return text[:MAX_NAME_LENGTH].rstrip(" .") or "Untitled"
+
+
+def clean_title(title: object, default: str) -> str:
+    """Return a title with its whitespace tidied, or the default if it has no text."""
+    return " ".join(str(title or default).split())
 
 
 def save_text_atomic(path: Path, content: str) -> None:

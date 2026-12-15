@@ -9,7 +9,15 @@ from typing import Any
 from . import macwhisper, tools, youtube
 from .quality import audit
 from .errors import ProRequiredError
-from .files import is_valid_file, save_text_atomic, utc_now, write_json
+from .files import (
+    REPORT_FILE,
+    UNTITLED_VIDEO,
+    clean_title,
+    is_valid_file,
+    save_text_atomic,
+    utc_now,
+    write_json,
+)
 from .grouping import count_overlong_cues, group_macwhisper_cues
 from .settings import TRANSCRIPT_FORMATS, Options
 from .subtitles import Cue, parse_srt, render_srt
@@ -52,7 +60,7 @@ def _new_report(url: str, info: dict[str, Any], stem: str, options: Options) -> 
     """Start an episode's report, which is rewritten as the episode progresses."""
     return {
         "video_id": str(info["id"]),
-        "title": " ".join(str(info.get("title") or "Untitled Video").split()),
+        "title": clean_title(info.get("title"), UNTITLED_VIDEO),
         "url": url,
         "filename_stem": stem,
         "language": options.language,
@@ -159,7 +167,7 @@ def process_episode(
     """
     deliver_dir.mkdir(parents=True, exist_ok=True)
     extras_dir.mkdir(parents=True, exist_ok=True)
-    report_file = extras_dir / "report.json"
+    report_file = extras_dir / REPORT_FILE
     report = _new_report(url, info, stem, options)
     write_json(report_file, report)
     try:

@@ -13,11 +13,16 @@ from urllib.parse import quote
 
 from . import tools
 from .errors import WorkflowError
-from .files import is_valid_file
+from .files import clean_title, is_valid_file
 
 
 # The two kinds of YouTube captions.
 CAPTION_KINDS = ("manual", "auto")
+# Caption track names to look for, best first, for each supported language.
+CAPTION_PREFERENCES = {
+    "es": ("es", "es-419", "es-MX", "es-US", "es-ES"),
+    "ko": ("ko", "ko-KR"),
+}
 VIDEO_ID_RE = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/)([A-Za-z0-9_-]+)")
 
 
@@ -45,11 +50,9 @@ def select_subtitle(info: dict[str, Any], language: str, kind: str) -> str | Non
     tracks = info.get("subtitles" if kind == "manual" else "automatic_captions") or {}
     if not isinstance(tracks, dict):
         return None
-    if language == "es":
-        preferences = ["es", "es-419", "es-MX", "es-US", "es-ES"]
-    else:
-        preferences = ["ko", "ko-KR"]
-    for target in preferences:
+    if language not in CAPTION_PREFERENCES:
+        raise WorkflowError(f"Unsupported language: {language}")
+    for target in CAPTION_PREFERENCES[language]:
         for key, formats in tracks.items():
             if key.lower() == target.lower() and formats:
                 return key
@@ -59,7 +62,7 @@ def select_subtitle(info: dict[str, Any], language: str, kind: str) -> str | Non
     return None
 
 
-def download_mp3(url: str, folder: Path, cookies: list[str], filename: str = "audio.mp3") -> Path:
+def download_mp3(url: str, folder: Path, cookies: list[str], filename: str) -> Path:
     """Fetch only the audio stream; convert to MP3 without downloading video.
 
     Existing MP3 files are reused.
@@ -104,12 +107,12 @@ def download_youtube_subtitles(
     folder: Path,
     cookies: list[str],
     kind: str,
-    filename: str | None = None,
+    filename: str,
 ) -> Path:
     """Download just the selected caption track, with a stable source-specific name."""
     if kind not in CAPTION_KINDS:
         raise WorkflowError(f"Unsupported caption kind: {kind}")
-    final = folder / (filename or f"YouTube_{kind.upper()}_RAW.srt")
+    final = folder / filename
     if is_valid_file(final):
         print(f"    {kind.title()} YouTube captions already downloaded; skipping")
         return final
@@ -185,7 +188,7 @@ def get_playlist_info(url: str, cookies: list[str]) -> tuple[dict[str, Any], lis
         entries.append(
             {
                 "id": video_id,
-                "title": " ".join(str(entry.get("title") or f"Video {video_id}").split()),
+                "title": clean_title(entry.get("title"), f"Video {video_id}"),
                 "url": f"https://www.youtube.com/watch?v={quote(video_id)}",
             }
         )

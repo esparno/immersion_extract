@@ -222,6 +222,7 @@ class PlaylistTests(FakeToolsTestCase):
     def test_old_layout_folder_is_left_untouched(self):
         folder = self.out / "Korean__PLTEST123"
         (folder / "Reports").mkdir(parents=True)
+        (folder / "Reports" / "_playlist_config.json").write_text('{"language": "ko"}')
 
         result = self.run_script("--pl", PLAYLIST_URL, expect=2)
 
