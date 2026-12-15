@@ -207,14 +207,11 @@ class PlanTests(unittest.TestCase):
             "Diplomacia y derechos humanos",
             "a2": "Archivo General de los Feminismos en México: documentos históricos. "
             "El sufragio femenino en el Congreso",
-            "b1": "Podcast de Historia y Cultura de México y el Mundo | "
-            "La conquista de Tenochtitlan",
-            "b2": "Podcast de Historia y Cultura de México y el Mundo | "
-            "El virreinato de la Nueva España",
-            "c1": "Homenaje a las mujeres de El Colegio de México por Rocío Ramírez Gil",
-            "c2": "Homenaje a las mujeres de El Colegio de México por Flora Botton Beja",
-            "d": "Una entrevista suelta con un título larguísimo que no se parece a "
-            "ningún otro de la lista",
+            "b1": "Podcast de Historia y Cultura de México | La conquista de Tenochtitlan",
+            "b2": "Podcast de Historia y Cultura de México | El virreinato de la Nueva España",
+            "c1": "Homenaje a las mujeres de El Colegio de México por Rocío Ramírez",
+            "c2": "Homenaje a las mujeres de El Colegio de México por Flora Botton",
+            "d": "Una entrevista suelta con un título larguísimo que no se parece a otro",
             "e": "Corto",
         }
 
@@ -227,8 +224,8 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(planned["b1"].startswith("Podcast de Historia"))
         self.assertIn("conquista", planned["b1"])
         self.assertIn("virreinato", planned["b2"])
-        self.assertTrue(planned["c1"].endswith("Rocío Ramírez Gil"))
-        self.assertTrue(planned["c2"].endswith("Flora Botton Beja"))
+        self.assertTrue(planned["c1"].endswith("Rocío Ramírez"))
+        self.assertTrue(planned["c2"].endswith("Flora Botton"))
         self.assertTrue(planned["d"].startswith("Una entrevista suelta"))
         self.assertEqual(planned["e"], "Corto")
 

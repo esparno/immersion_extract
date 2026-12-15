@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 import helpers  # noqa: F401  (puts the project root on sys.path)
+from helpers import profile_for
 
 from lingq_videos import errors, files, grouping, macwhisper, quality, subtitles, youtube
 
@@ -26,10 +27,10 @@ class CaptionSelectionTests(unittest.TestCase):
         vtt = [{"ext": "vtt"}]
         info = {"subtitles": {"es-419": vtt}, "automatic_captions": {"es": vtt, "ko": vtt}}
 
-        self.assertEqual(youtube.select_subtitle(info, "es", "manual"), "es-419")
-        self.assertEqual(youtube.select_subtitle(info, "es", "auto"), "es")
-        self.assertIsNone(youtube.select_subtitle(info, "ko", "manual"))
-        self.assertEqual(youtube.select_subtitle(info, "ko", "auto"), "ko")
+        self.assertEqual(youtube.select_subtitle(info, profile_for("es"), "manual"), "es-419")
+        self.assertEqual(youtube.select_subtitle(info, profile_for("es"), "auto"), "es")
+        self.assertIsNone(youtube.select_subtitle(info, profile_for("ko"), "manual"))
+        self.assertEqual(youtube.select_subtitle(info, profile_for("ko"), "auto"), "ko")
 
 
 class TextCleanupTests(unittest.TestCase):
@@ -49,14 +50,14 @@ class TextCleanupTests(unittest.TestCase):
         }
         for raw, expected in cases.items():
             with self.subTest(raw=raw):
-                self.assertEqual(subtitles.prepare_text(raw), expected)
+                self.assertEqual(subtitles.prepare_text(raw, profile_for("es").cleanup), expected)
 
     def test_parse_srt_keeps_disfluencies_and_drops_speaker_labels(self):
         source = (
             "1\n00:00:01,000 --> 00:00:02,000\nSPEAKER 1: Eh, eh, yo... yo creo.\n\n"
             "2\n00:00:02,100 --> 00:00:03,000\nSí, sí.\n"
         )
-        cues = subtitles.parse_srt(source)
+        cues = subtitles.parse_srt(source, cleanup=profile_for("es").cleanup)
 
         self.assertEqual([c["text"] for c in cues], ["Eh, eh, yo... yo creo.", "Sí, sí."])
         self.assertNotIn("SPEAKER", subtitles.render_srt(cues))
@@ -143,7 +144,7 @@ class GroupingTests(unittest.TestCase):
             cue(5700, 6100, "김밥을"),
             cue(6300, 8000, "먹었어요."),
         ]
-        grouped = grouping.group_macwhisper_cues(words, "ko")
+        grouped = grouping.group_macwhisper_cues(words, profile_for("ko"))
 
         self.assertEqual(
             grouped,
@@ -160,7 +161,7 @@ class GroupingTests(unittest.TestCase):
             cue(i * 1000, (i + 1) * 1000, "eh, yo... yo" if i % 4 == 0 else f"palabra{i}")
             for i in range(30)
         ]
-        grouped = grouping.group_macwhisper_cues(segments, "es")
+        grouped = grouping.group_macwhisper_cues(segments, profile_for("es"))
 
         self.assertGreaterEqual(len(grouped), 4)
         self.assertLessEqual(max(c["end"] - c["start"] for c in grouped), 8000)
@@ -174,7 +175,7 @@ class GroupingTests(unittest.TestCase):
             cue(8050, 8700, "있어요.", "Speaker 1"),
             cue(8500, 9000, "네, 네.", "Speaker 2"),
         ]
-        grouped = grouping.group_macwhisper_cues(segments, "ko")
+        grouped = grouping.group_macwhisper_cues(segments, profile_for("ko"))
 
         self.assertEqual(len(grouped), 2)
         self.assertTrue(grouped[0]["text"].endswith("할 수 있어요."))
@@ -185,7 +186,7 @@ class GroupingTests(unittest.TestCase):
     def test_single_long_segment_is_left_unchanged(self):
         source = [cue(1000, 13000, "Aunque, eh... me parece muy interesante, sí, sí.")]
 
-        self.assertEqual(grouping.group_macwhisper_cues(source, "es"), source)
+        self.assertEqual(grouping.group_macwhisper_cues(source, profile_for("es")), source)
 
 
 class FormatTests(unittest.TestCase):
@@ -211,7 +212,8 @@ class FormatTests(unittest.TestCase):
             for path in (as_json, as_srt):
                 with self.subTest(format=path.suffix):
                     cues = macwhisper.read_transcript(path)
-                    self.assertEqual(grouping.group_macwhisper_cues(cues, "ko"), expected)
+                    regrouped = grouping.group_macwhisper_cues(cues, profile_for("ko"))
+                    self.assertEqual(regrouped, expected)
 
 
 class AuditWarningTests(unittest.TestCase):

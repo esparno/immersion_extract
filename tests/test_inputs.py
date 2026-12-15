@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import helpers
+from helpers import profile_for
 
 from lingq_videos import (
     quality,
@@ -137,22 +138,10 @@ class MetadataTests(unittest.TestCase):
         ]
         for info, language, expected in cases:
             with self.subTest(info=info):
-                self.assertEqual(youtube.select_subtitle(info, language, "manual"), expected)
+                profile = profile_for(language)
+                self.assertEqual(youtube.select_subtitle(info, profile, "manual"), expected)
         with self.assertRaises(errors.WorkflowError):
-            youtube.select_subtitle({}, "ko", "other")
-
-    def test_an_unsupported_language_is_an_error_not_korean(self):
-        info = {"subtitles": {"ko": [{"ext": "vtt"}], "fr": [{"ext": "vtt"}]}}
-
-        with self.assertRaisesRegex(errors.WorkflowError, "Unsupported language: fr"):
-            youtube.select_subtitle(info, "fr", "manual")
-
-    def test_every_supported_language_is_set_up_everywhere(self):
-        # Adding a language means adding it to each of these tables.
-        languages = set(settings.LANGUAGES)
-
-        self.assertEqual(set(youtube.CAPTION_PREFERENCES), languages)
-        self.assertEqual(set(grouping.GROUPING), languages)
+            youtube.select_subtitle({}, profile_for("ko"), "other")
 
     def test_titles_are_tidied_and_given_a_default(self):
         self.assertEqual(files.clean_title("  Two   words \n here ", "x"), "Two words here")
@@ -259,10 +248,13 @@ class TranscriptErrorTests(unittest.TestCase):
             "1\n00:00:01,000 --> 00:00:02,000\n[music]\n\n2\n00:00:03,000 --> 00:00:04,000\nHola\n"
         )
         self.assertEqual(
-            subtitles.parse_srt(source), [{"start": 3000, "end": 4000, "text": "Hola"}]
+            subtitles.parse_srt(source, cleanup=profile_for("es").cleanup),
+            [{"start": 3000, "end": 4000, "text": "Hola"}],
         )
         with self.assertRaises(errors.WorkflowError):
-            subtitles.parse_srt("1\n00:00:01,000 --> 00:00:02,000\n[music]\n")  # nothing spoken
+            subtitles.parse_srt(
+                "1\n00:00:01,000 --> 00:00:02,000\n[music]\n", cleanup=profile_for("es").cleanup
+            )  # nothing spoken
 
     def test_macwhisper_json_problems(self):
         bad = [
@@ -278,8 +270,7 @@ class TranscriptErrorTests(unittest.TestCase):
 
     def test_grouping_and_audit_refuse_inconsistent_input(self):
         cues = [{"start": 0, "end": 1000, "text": "Hola"}]
-        with self.assertRaises(errors.WorkflowError):
-            grouping.group_macwhisper_cues(cues, "fr")
+        self.assertEqual(grouping.group_macwhisper_cues(cues, profile_for("fr")), cues)
         with self.assertRaises(errors.WorkflowError):
             subtitles.validate_cues([])
         other = subtitles.render_srt([{"start": 0, "end": 1000, "text": "Adios"}])
@@ -293,7 +284,7 @@ class TranscriptErrorTests(unittest.TestCase):
             {"start": 0, "end": 1000, "text": "x" * 200},
         ]
 
-        self.assertEqual(grouping.count_overlong_cues(cues, "es"), 2)
+        self.assertEqual(grouping.count_overlong_cues(cues, profile_for("es")), 2)
 
 
 class ToolTests(TempDirTestCase):

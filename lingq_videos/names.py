@@ -267,9 +267,8 @@ def _open_groups(titles: dict[str, str]) -> dict[str, _Group]:
         if len(members) < 2:
             continue
         lists = {m: tidy_title(titles[m]).split() for m in members}
-        count = min(
-            _common_start_all(list(lists.values())), min(len(w) for w in lists.values()) - 1
-        )
+        shortest = min(len(words) for words in lists.values())
+        count = min(_common_start_all(list(lists.values())), shortest - 1)
         groups[opening] = _Group(
             members,
             lists[members[0]][:count],

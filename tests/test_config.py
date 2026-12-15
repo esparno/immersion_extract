@@ -98,7 +98,7 @@ class ConfigFileTests(unittest.TestCase):
             "[order]\nreverse_playlist = maybe\n",
             "[order]\nplaylist = yes\n",
             "[limits]\nurls = 2.5\n",
-            "[models]\nfr = a:b\n",
+            "[models]\nnot a language = a:b\n",
         )
         for content in mistakes:
             with self.subTest(content=content), self.assertRaises(errors.WorkflowError):

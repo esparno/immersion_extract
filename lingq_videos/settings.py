@@ -7,12 +7,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import WorkflowError
+from .languages import (
+    LANGUAGE_RE,
+    LanguageProfile,
+    LanguageSettings,
+    default_profile,
+    language_code,
+    parse_language_sections,
+)
 
 
 # Optional settings file in the project folder; see config.example.ini.
 CONFIG_FILENAME = "config.ini"
 DEFAULT_OUTPUT_DIR = "~/Lingq_Videos"
-LANGUAGES = ("ko", "es")
 # What MacWhisper saves. JSON needs Pro and is the only one used with speaker detection.
 TRANSCRIPT_FORMATS = ("json", "srt")
 DEFAULT_FORMAT = "srt"
@@ -26,9 +33,9 @@ DEFAULT_MACWHISPER = "no_manual"
 TRANSCRIPT_SOURCES = ("manual", "macwhisper", "auto")
 DEFAULT_PRIORITY = ("manual", "macwhisper", "auto")
 CONFIG_KEYS = {
-    "output": {"directory", "playlist_layout", "urls_layout"},
+    "output": {"directory", "language", "playlist_layout", "urls_layout"},
     "transcription": {"macwhisper", "format"},
-    "models": {"default", *LANGUAGES},
+    "models": {"default"},  # and one setting for each language code
     "limits": {"playlist", "urls"},
     "order": {"reverse_playlist", "reverse_urls"},
     "import": {"priority"},
@@ -44,6 +51,8 @@ class Settings:
     priority: tuple[str, ...]
     transcript_format: str
     models: dict[str, str]
+    language: str | None
+    languages: LanguageSettings
     playlist_layout: str
     urls_layout: str
     playlist_limit: int | None
@@ -67,26 +76,47 @@ class Options:
     limit: int | None = None
     retry: bool = False
     reverse: bool = False  # process the videos last to first
+    profile: LanguageProfile = None  # type: ignore[assignment]  # set from the language
+
+    def __post_init__(self) -> None:
+        if self.profile is None:
+            object.__setattr__(self, "profile", default_profile(self.language))
 
 
-def _read_values(config_file: Path) -> dict[str, str]:
-    """Read every setting in the file, rejecting unknown sections and settings."""
+def _read_values(
+    config_file: Path,
+) -> tuple[dict[str, str], dict[str, str], dict[str, dict[str, str]]]:
+    """Read every setting in the file, rejecting unknown sections and settings.
+
+    Returns the settings, the MacWhisper models (set by language code) and the
+    [languages] sections, which have their own checks.
+    """
     config = configparser.ConfigParser(interpolation=None)
     values: dict[str, str] = {}
+    models: dict[str, str] = {}
+    languages: dict[str, dict[str, str]] = {}
     try:
         if config_file.is_file():
             config.read_string(config_file.read_text(encoding="utf-8-sig"))
-        for section in config.sections():
-            for key, value in config.items(section):
-                if key not in CONFIG_KEYS.get(section, ()):
-                    raise ValueError(f"unknown setting '{key}' under [{section}]")
-                values[key] = value.strip().strip("\"'")
+        for name in config.sections():
+            section = name.lower()
+            if section == "languages" or section.startswith("languages."):
+                languages[section] = dict(config.items(name))  # checked in languages.py
+                continue
+            for key, value in config.items(name):
+                is_model = section == "models" and (
+                    key == "default" or LANGUAGE_RE.fullmatch(key.lower())
+                )
+                if key not in CONFIG_KEYS.get(section, ()) and not is_model:
+                    raise ValueError(f"unknown setting '{key}' under [{name}]")
+                value = value.strip().strip("\"'")
                 # A blank limit means no limit.
-                if not values[key] and section != "limits":
+                if not value and section != "limits":
                     raise ValueError(f"'{key}' is empty")
+                (models if section == "models" else values)[key.lower()] = value
     except (configparser.Error, ValueError, OSError) as exc:
         raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc
-    return values
+    return values, models, languages
 
 
 def _choice(values: dict[str, str], key: str, allowed: tuple[str, ...], default: str) -> str:
@@ -129,7 +159,7 @@ def load_settings(config_file: Path) -> Settings:
 
     A relative output directory is measured from the config file's folder.
     """
-    values = _read_values(config_file)
+    values, models, language_sections = _read_values(config_file)
     try:
         settings = {
             "macwhisper": _choice(values, "macwhisper", MACWHISPER_MODES, DEFAULT_MACWHISPER),
@@ -141,9 +171,10 @@ def load_settings(config_file: Path) -> Settings:
             "urls_limit": _limit("urls", values.get("urls")),
             "playlist_reverse": _yes_no(values, "reverse_playlist"),
             "urls_reverse": _yes_no(values, "reverse_urls"),
+            "language": language_code(values["language"]) if "language" in values else None,
+            "languages": parse_language_sections(language_sections),
         }
     except ValueError as exc:
         raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc
     directory = Path(values.get("directory", DEFAULT_OUTPUT_DIR)).expanduser()
-    models = {key: values[key] for key in ("default", *LANGUAGES) if key in values}
     return Settings(output_dir=config_file.parent / directory, models=models, **settings)

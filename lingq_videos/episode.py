@@ -14,11 +14,13 @@ from .files import (
     UNTITLED_VIDEO,
     clean_title,
     is_valid_file,
+    read_saved_json,
     save_text_atomic,
     utc_now,
     write_json,
 )
 from .grouping import count_overlong_cues, group_macwhisper_cues
+from .languages import LanguageProfile, same_language
 from .settings import TRANSCRIPT_FORMATS, Options
 from .subtitles import Cue, parse_srt, render_srt
 
@@ -26,8 +28,11 @@ from .subtitles import Cue, parse_srt, render_srt
 class Transcripts:
     """The transcripts found for one episode, and how each source turned out."""
 
-    def __init__(self, duration_ms: int | None, sources: dict[str, Any]) -> None:
+    def __init__(
+        self, duration_ms: int | None, sources: dict[str, Any], profile: LanguageProfile
+    ) -> None:
         self.duration_ms = duration_ms
+        self.profile = profile
         self.sources = sources  # shared with the episode's report
         self.srt: dict[str, str] = {}
         self.failures: list[str] = []
@@ -35,7 +40,13 @@ class Transcripts:
     def add(self, source: str, cues: list[Cue]) -> dict[str, Any]:
         """Check one source's cues and remember its SRT text."""
         srt = render_srt(cues)
-        qa = audit(cues, srt, self.duration_ms, auto_captions=(source == "auto"))
+        qa = audit(
+            cues,
+            srt,
+            self.duration_ms,
+            auto_captions=(source == "auto"),
+            count_words=self.profile.join_with_space,
+        )
         self.srt[source] = srt
         self.sources[source] = {"status": "complete", "qa": qa}
         return qa
@@ -73,24 +84,57 @@ def _new_report(url: str, info: dict[str, Any], stem: str, options: Options) -> 
     }
 
 
+def _forget_other_language(extras_dir: Path, previous: object, profile: LanguageProfile) -> None:
+    """Drop captions and transcripts saved for a different language, so they aren't reused."""
+    if not previous or same_language(str(previous), profile.code):
+        return
+    for path in extras_dir.glob("*"):
+        if path.is_file() and path.name.startswith(("manual", "auto", "macwhisper")):
+            path.unlink()
+    print(f"    Saved captions were for {previous}; fetching them again for {profile.code}")
+
+
+def _fetch_track(
+    url: str, kind: str, code: str, saved: Path, extras_dir: Path, options: Options
+) -> None:
+    """Download one caption track to `saved`, replacing a file saved from a different track."""
+    track_file = saved.with_suffix(".track")
+    if is_valid_file(saved) and (
+        not track_file.is_file() or track_file.read_text(encoding="utf-8") != code
+    ):
+        saved.unlink()  # saved from a different variant, or before variants were recorded
+    youtube.download_youtube_subtitles(url, code, extras_dir, options.cookies, kind, saved.name)
+    save_text_atomic(track_file, code)
+
+
 def _collect_captions(
     found: Transcripts, url: str, info: dict[str, Any], extras_dir: Path, options: Options
 ) -> None:
     """Download and check the manual and automatic YouTube captions."""
     for kind in youtube.CAPTION_KINDS:
-        code = youtube.select_subtitle(info, options.language, kind)
+        code, extra = youtube.plan_captions(info, options.profile, kind)
         saved = extras_dir / f"{kind}.srt"
         if code is None and not is_valid_file(saved):
             found.sources[kind] = {"status": "not_available"}
             continue
         try:
             if code is not None:
-                youtube.download_youtube_subtitles(
-                    url, code, extras_dir, options.cookies, kind, saved.name
-                )
-            found.add(kind, parse_srt(saved.read_text(encoding="utf-8-sig")))
+                _fetch_track(url, kind, code, saved, extras_dir, options)
+                print(f"    Captions [{kind}]: {code}", flush=True)
+            cues = parse_srt(saved.read_text(encoding="utf-8-sig"), cleanup=options.profile.cleanup)
+            found.add(kind, cues)
         except Exception as exc:
             found.fail(kind, exc)
+            continue
+        if extra:  # kept for reference; not checked or used for the import
+            try:
+                other = extras_dir / f"{kind}.{extra}.srt"
+                youtube.download_youtube_subtitles(
+                    url, extra, extras_dir, options.cookies, kind, other.name
+                )
+                print(f"    Also saved [{kind}]: {extra}", flush=True)
+            except Exception as exc:
+                print(f"    Could not save the {extra} captions: {exc}", file=sys.stderr)
 
 
 def _collect_macwhisper(found: Transcripts, mp3: Path, extras_dir: Path, options: Options) -> None:
@@ -107,13 +151,14 @@ def _collect_macwhisper(found: Transcripts, mp3: Path, extras_dir: Path, options
         return
     try:
         if run_macwhisper and (options.force or not saved):
-            macwhisper.transcribe(mp3, wanted, options.model, options.language)
+            macwhisper.transcribe(mp3, wanted, options.model, options.profile.macwhisper_code)
             for path in others:
                 path.unlink(missing_ok=True)  # now out of date
             saved = wanted
-        grouped = group_macwhisper_cues(macwhisper.read_transcript(saved), options.language)
+        cues = macwhisper.read_transcript(saved, options.profile.cleanup)
+        grouped = group_macwhisper_cues(cues, options.profile)
         qa = found.add("macwhisper", grouped)
-        overlong = count_overlong_cues(grouped, options.language)
+        overlong = count_overlong_cues(grouped, options.profile)
         if overlong:
             qa["warnings"].append(
                 f"{overlong} SRT cues exceed grouping limits; timestamps and words were preserved"
@@ -168,6 +213,14 @@ def process_episode(
     deliver_dir.mkdir(parents=True, exist_ok=True)
     extras_dir.mkdir(parents=True, exist_ok=True)
     report_file = extras_dir / REPORT_FILE
+    previous = read_saved_json(report_file).get("language")
+    _forget_other_language(extras_dir, previous, options.profile)
+    for message in (
+        youtube.language_warning(info, options.profile),
+        youtube.caption_hint(info, options.profile),
+    ):
+        if message:
+            print(f"    {message}", flush=True)
     report = _new_report(url, info, stem, options)
     write_json(report_file, report)
     try:
@@ -179,7 +232,7 @@ def process_episode(
                 url, extras_dir if pairs_only else deliver_dir, options.cookies, f"{stem}.mp3"
             )
         )
-        found = Transcripts(tools.audio_duration_ms(mp3), report["sources"])
+        found = Transcripts(tools.audio_duration_ms(mp3), report["sources"], options.profile)
         _collect_captions(found, url, info, extras_dir, options)
         _collect_macwhisper(found, mp3, extras_dir, options)
         chosen = _deliver(

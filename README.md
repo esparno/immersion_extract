@@ -2,7 +2,7 @@
 
 Prepare YouTube videos and entire playlists for language study in [LingQ](https://www.lingq.com/) using [yt-dlp](https://github.com/yt-dlp/yt-dlp), FFmpeg and MacWhisper on macOS.
 
-It downloads a video's audio, collects YouTube captions, transcribes the audio with MacWhisper, and produces timed SRT files to study from. It supports **Korean (`ko`) and Spanish (`es`)**.
+It downloads a video's audio, collects YouTube captions, transcribes the audio with MacWhisper, and produces timed SRT files to study from. It works with any language that YouTube has captions for and MacWhisper can transcribe: you give the language's code, such as `ko`, `es`, `fr`, `ja` or `pt-BR`. **Korean and Spanish are tested; every other language is experimental** (see [Languages](#languages)).
 
 This is an independent tool; it is not affiliated with LingQ, YouTube or MacWhisper.
 
@@ -123,10 +123,10 @@ cp youtube_urls.example.txt youtube_urls.txt
 Blank lines and lines beginning with `#` are ignored. Duplicate URL strings are skipped. A video URL containing `&list=...` still processes just that video in URL-list mode.
 
 ```bash
-# Korean (default)
+# Use the language set in config.ini
 immersion-extract
 
-# Spanish
+# Spanish (or any language code: ko, fr, pt-BR...)
 immersion-extract --language es
 
 # Use a different URL-list file
@@ -141,7 +141,7 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | --- | --- | --- |
 | `urls` (positional) | Path to a file of individual video URLs | `youtube_urls.txt` in the project folder |
 | `--playlist URL`, `--pl URL` | Process a YouTube playlist instead of a URL list | None |
-| `--language {ko,es}`, `-l {ko,es}` | Transcript language | `ko` |
+| `--language CODE`, `-l CODE` | Transcript language, as a code such as `ko`, `es`, `fr`, `ja` or `pt-BR` | `language` under `[output]` in `config.ini`; an error if neither is set |
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
 | `--model MODEL_ID` | Override the MacWhisper model | `config.ini` setting, else the app's selection |
 | `-n COUNT`, `--limit COUNT` | Process at most COUNT videos, skipping ones an earlier run already processed; `0` means no limit | `config.ini` setting, else no limit |
@@ -207,7 +207,9 @@ cp config.example.ini config.ini
 | `playlist_layout`, `urls_layout` under `[output]` | `bulk` (one folder of matching MP3/SRT pairs) or `episode` (a folder per video) | `bulk` and `episode` |
 | `macwhisper` under `[transcription]` | When to transcribe (below) | `no_manual` |
 | `format` under `[transcription]` | `srt` (works without Pro) or `json` (needs Pro, detects speakers) | `srt` |
-| `default`, `ko`, `es` under `[models]` | MacWhisper model IDs; a language setting wins over `default` | The model selected in the app |
+| `default`, or any language code such as `ko`, `fr`, `pt-br`, under `[models]` | MacWhisper model IDs; a language setting wins over `default`, and a regional code such as `pt-br` uses the `pt` setting if it has none of its own | The model selected in the app |
+| `language` under `[output]` | The language to use when `--language` is not given | None: you must set it or pass `--language` |
+| `[languages]` and `[languages.<code>]` | Subtitle length, cleanup lists, caption variants and more; see [Languages](#languages) | None built in beyond subtitle lengths; `config.example.ini` has working values |
 | `priority` under `[import]` | Sources in order of preference: `manual`, `macwhisper`, `auto` | `manual, macwhisper, auto` |
 
 | `macwhisper` value | MacWhisper runs |
@@ -220,6 +222,30 @@ cp config.example.ini config.ini
 The first source in `priority` that is available becomes the episode's SRT. Leave a source out to never import it. A saved MacWhisper transcript is used under any `macwhisper` value.
 
 Command-line options override the file for a single run: `--output-dir`, `--model`, `--macwhisper`, `--layout`, `--limit` and `--reverse`. If you change `directory`, move your existing output there, or it will be downloaded and transcribed again.
+
+## Languages
+
+Give the language as a code: `--language es`, or `language = es` under `[output]` in `config.ini`. Use the code YouTube uses for the language (`ko`, `es`, `fr`, `ja`, `pt-BR`, ...). Capitals don't matter. Without either, the tool stops and says how to set it.
+
+**Only Korean (`ko`) and Spanish (`es`) have been tested on real videos.** Any other language is experimental: it should work, but check the first video before a long run. The tool says so at the start of a run. Whether a language works also depends on your MacWhisper model, so check that your model supports it.
+
+Everything that depends on the language is in `config.ini`, in `[languages]` (for every language) and `[languages.<code>]` (for one). `config.example.ini` has working values to copy. A regional code such as `pt-br` uses the `[languages.pt]` settings when it has none of its own.
+
+| Setting | What it does |
+| --- | --- |
+| `target_seconds`, `max_seconds`, `max_chars` | How long a subtitle may get. Built in: 5 and 8 seconds, and 120 characters (90 for Korean). Languages where a character means more, such as Japanese and Chinese, need fewer characters; the example config suggests starting points. |
+| `remove_markers` | Subtitles that are only one of these are removed, such as `[music]`. One per line. A language's list is added to the shared one. Nothing is removed unless you list it. |
+| `speaker_labels` | Words that start a speaker label such as `Speaker 1:`, which is removed. |
+| `no_space_languages` | Languages written without spaces between words (such as `ja`, `zh`, `th`). Their subtitle pieces are joined without a space, and the lesson word-count warning is skipped. |
+| `caption_variants` | The YouTube caption variants to look for, best first, such as `es-mx` then `es-419`. Any other track in the same language is used after them. Never another language. |
+| `prefer_original` | `yes` to use the video's own caption track first, when YouTube makes that clear (always for automatic captions, sometimes for manual ones). |
+| `save_both` | `yes` to also keep the other one (the original, or your preferred variant) in the episode's extras folder, named by its variant, such as `manual.es-es.srt`. |
+| `separate_variants` | Languages (such as `zh`, `sr`) where a regional code gets a folder of its own. By default `pt` and `pt-BR` count as the same language. |
+| `youtube_code`, `macwhisper_code` | If YouTube or MacWhisper uses a different code from the one you give. MacWhisper is normally given only the language (`pt` for `pt-BR`), because it accepts two-letter codes. |
+
+Automatic captions come as one track per language plus a marker for the video's own language, so `caption_variants` mostly matters for manual captions. The tool prints which track it used for each episode.
+
+**Warnings.** If a video's audio seems to be in a different language from the one you asked for, the tool says so before it transcribes, and carries on. If a video has captions but none in your language, it lists the codes it does have. When a video has several audio tracks, it uses the original one, not a dubbed one.
 
 ## Output and LingQ import
 
@@ -286,9 +312,9 @@ This tool prepares local files; it does not upload anything to LingQ.
 | Automatic YouTube captions | Saved as downloaded; imported only according to `priority`. |
 | MacWhisper | Saved as SRT, or as JSON with speaker detection (Pro), and regrouped for study. |
 
-Caption selection prefers the requested language and then matching regional variants (for example, `es-419` or `es-MX`). It does not translate the audio. Automatic captions may be inaccurate; in the bulk layout, `report.json` lists the episodes that use them.
+Caption selection prefers the requested language and then matching regional variants (for example, `es-419` or `es-MX`); see [Languages](#languages) to choose which variant. It does not translate the audio. Automatic captions may be inaccurate; in the bulk layout, `report.json` lists the episodes that use them.
 
-MacWhisper grouping combines adjacent segments (from the same speaker, when known), preferring sentence endings, pauses and punctuation. It targets roughly five-second cues, with ordinary upper limits of eight seconds and 90 characters for Korean or 120 for Spanish. A short sentence tail can extend the duration limit by up to 1.5 seconds. A single overly long segment is retained rather than divided using invented timestamps. Small timing glitches in MacWhisper output (up to two seconds out of order, or zero-length segments) are repaired without reordering any words; larger errors fail the transcript.
+MacWhisper grouping combines adjacent segments (from the same speaker, when known), preferring sentence endings, pauses and punctuation. It targets roughly five-second cues, with ordinary upper limits of eight seconds and a number of characters that depends on the language (90 for Korean, 120 for Spanish and most others; see [Languages](#languages)). A short sentence tail can extend the duration limit by up to 1.5 seconds. A single overly long segment is retained rather than divided using invented timestamps. Small timing glitches in MacWhisper output (up to two seconds out of order, or zero-length segments) are repaired without reordering any words; larger errors fail the transcript.
 
 The script removes subtitle markup, speaker labels and standalone non-speech markers (such as `[music]`). It does not correct grammar, paraphrase or remove repeated words.
 
@@ -300,7 +326,7 @@ The built-in checks validate cue timing and that the SRT matches the transcript.
 - To work through a long list in steps, use `--limit`: `-n 10` processes 10 videos, and running it again does the next 10. A video counts as processed once an earlier run finished it, even if it failed. Add `--retry` to try failed videos again (successful ones are still skipped), or run without `--limit`. `--force` also redoes the transcription.
 - Changing `priority` and rerunning replaces the SRT using what is already saved.
 - Use `--force` to transcribe again, for example after changing models. It does not download audio or captions again.
-- A folder holds one language. To process the same videos in another language, use a different `--output-dir`.
+- A folder holds one language. Codes for the same language (`es` and `es-MX`) count as one. To process the same videos in a different language, use a different `--output-dir`, or add `--force` to switch the folder: saved captions and transcripts from the old language are then redone.
 - One failed episode does not stop the run. Check `report.json` in the playlist or batch folder (bulk layout), or `Extras/report.json` in a video's folder (episode layout).
 
 ## Troubleshooting

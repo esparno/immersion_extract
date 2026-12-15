@@ -17,6 +17,49 @@ FAKE_TOOL = Path(__file__).with_name("fake_tool.py")
 sys.path.insert(0, str(ROOT))
 
 
+# The language settings every test run starts from: the cleanup lists that config.example.ini
+# suggests, and Korean as the language, since the program has no built-in language.
+BASELINE_LANGUAGES = """
+[languages]
+remove_markers =
+    [music]
+    [applause]
+    [laughter]
+    (music)
+    ♪
+    ♫
+speaker_labels = speaker
+no_space_languages = ja, zh, th
+
+[languages.es]
+remove_markers =
+    [música]
+    [aplausos]
+    [risas]
+    (música)
+speaker_labels = hablante, locutor, locutora
+
+[languages.ko]
+max_chars = 90
+remove_markers =
+    [음악]
+    [박수]
+    [웃음]
+speaker_labels = 화자
+"""
+
+
+def profile_for(code):
+    """The language profile for a code, with the baseline settings above."""
+    from lingq_videos.languages import resolve_profile
+    from lingq_videos.settings import load_settings
+
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "config.ini"
+        path.write_text(BASELINE_LANGUAGES, encoding="utf-8")
+        return resolve_profile(code, load_settings(path).languages)
+
+
 class FakeToolsTestCase(unittest.TestCase):
     """Runs the real script in a temporary directory with fake external tools."""
 
@@ -49,6 +92,7 @@ class FakeToolsTestCase(unittest.TestCase):
         self.env = os.environ.copy()
         self.env["PATH"] = str(bin_dir) + os.pathsep + self.env.get("PATH", "")
         self.env["FAKE_TOOL_LOG"] = str(self.log)
+        self.write_config()
 
     def run_script(self, *args, expect=0, pass_output_dir=True):
         """Run the script, assert its exit code and return the completed process."""
@@ -77,11 +121,15 @@ class FakeToolsTestCase(unittest.TestCase):
 
     def write_config(self, **sections):
         """Write config.ini beside the script; each keyword is a section of settings."""
+        sections = {**sections, "output": {"language": "ko", **sections.get("output", {})}}
         lines = []
         for section, values in sections.items():
-            lines.append(f"[{section}]")
+            lines.append(f"[{section.replace('__', '.')}]")
             lines += [f"{key} = {value}" for key, value in values.items()]
-        (self.script_dir / "config.ini").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        text = "\n".join(lines) + "\n"
+        if not any(name.startswith("languages") for name in sections):
+            text += BASELINE_LANGUAGES  # use languages__es={...} to set a language's own section
+        (self.script_dir / "config.ini").write_text(text, encoding="utf-8")
 
     def write_urls(self, *video_ids):
         """Write a URL-list file and return its path."""
