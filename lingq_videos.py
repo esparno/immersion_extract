@@ -7,6 +7,7 @@ Python 3 standard library only. External tools: yt-dlp, ffmpeg, MacWhisper Pro C
 from __future__ import annotations
 
 import argparse
+import configparser
 import html
 import json
 import os
@@ -21,6 +22,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+# Optional settings file beside this script; see config.example.ini.
+CONFIG_FILENAME = "config.ini"
+DEFAULT_OUTPUT_DIR = "~/Lingq_Videos"
 DEFAULT_MODELS = {
     "ko": "qwen3-asr:qwen3-asr-1.7b",
     "es": "parakeet-pro:nvidia_parakeet-v3",
@@ -66,13 +70,6 @@ FULL_STAGE_DIRECTIONS = {
 # MAX_TIMING_JITTER_MS are repaired; anything larger is treated as bad output.
 MAX_TIMING_JITTER_MS = 2000
 MIN_SEGMENT_MS = 100
-LEGACY_FILENAMES = (
-    "LingQ_UPLOAD_YOUTUBE.srt",
-    "LingQ_BACKUP_YOUTUBE.txt",
-    "Original_Subtitles.srt",
-    "LingQ_UPLOAD.srt",
-    "LingQ_BACKUP.txt",
-)
 
 
 class WorkflowError(Exception):
@@ -173,8 +170,7 @@ def select_subtitle(info: dict[str, Any], language: str, kind: str) -> str | Non
 def download_mp3(url: str, folder: Path, cookies: list[str], filename: str = "audio.mp3") -> Path:
     """Fetch only the audio stream; convert to MP3 without downloading video.
 
-    Existing MP3 files are reused, including those made by older versions of
-    this downloader. Any preexisting video.mp4 is intentionally left untouched.
+    Existing MP3 files are reused.
     """
     final = folder / filename
     if is_valid_file(final):
@@ -654,26 +650,6 @@ def output_transcript(
     return {"upload": srt_file.name, "backup": txt_file.name, "qa": qa}
 
 
-def archive_legacy_files(lang_folder: Path) -> None:
-    """Move ambiguously named files from older versions out of the upload folder.
-
-    Nothing is deleted or overwritten: name clashes get a numeric suffix.
-    """
-    outdated = [lang_folder / name for name in LEGACY_FILENAMES if (lang_folder / name).is_file()]
-    if not outdated:
-        return
-    archive = lang_folder / "Previous_Version_Files"
-    archive.mkdir(exist_ok=True)
-    for old_file in outdated:
-        destination = archive / old_file.name
-        number = 2
-        while destination.exists():
-            destination = archive / f"{old_file.stem}_{number}{old_file.suffix}"
-            number += 1
-        old_file.replace(destination)
-        print(f"    Archived previous naming: {old_file.name}")
-
-
 def process(
     url: str, base_dir: Path, lang: str, cookies: list[str], force: bool, model_override: str | None
 ) -> Path:
@@ -780,8 +756,6 @@ def process(
             manifest["sources"]["MACWHISPER"] = {"status": "failed", "error": str(exc)}
             failures.append(f"MACWHISPER: {exc}")
             print(f"    FAILED [MACWHISPER]: {exc}", file=sys.stderr, flush=True)
-
-        archive_legacy_files(lang_folder)
 
         if failures:
             manifest["status"] = "partial" if len(failures) < len(requested) else "failed"
@@ -1192,6 +1166,24 @@ def process_playlist(
     return 1 if failures else 0
 
 
+def load_output_dir(config_file: Path) -> Path:
+    """Return the output folder set in the config file, or the default without one.
+
+    A relative path is measured from the folder that holds the config file.
+    """
+    if not config_file.is_file():
+        return Path(DEFAULT_OUTPUT_DIR)
+    config = configparser.ConfigParser(interpolation=None)
+    try:
+        config.read_string(config_file.read_text(encoding="utf-8-sig"))
+        value = config.get("output", "directory").strip().strip("\"'")
+    except (configparser.Error, UnicodeError, OSError) as exc:
+        raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc
+    if not value:
+        raise WorkflowError(f"Set 'directory' under [output] in {config_file}")
+    return config_file.parent / Path(value).expanduser()
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Define the command-line options."""
     parser = argparse.ArgumentParser(
@@ -1220,8 +1212,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path.home() / "Lingq_Videos",
-        help="Destination (default: ~/Lingq_Videos)",
+        help=f"Destination (default: {CONFIG_FILENAME} setting, else {DEFAULT_OUTPUT_DIR})",
     )
     parser.add_argument("--model", help="Override the MacWhisper model ID for this run")
     auth = parser.add_mutually_exclusive_group()
@@ -1305,7 +1296,10 @@ def main(argv: list[str] | None = None) -> int:
         urls = []
         if not args.playlist:
             urls = read_url_file(args.urls or Path(__file__).resolve().parent / "youtube_urls.txt")
-        base_dir = args.output_dir.expanduser().resolve()
+        output_dir = args.output_dir or load_output_dir(
+            Path(__file__).resolve().parent / CONFIG_FILENAME
+        )
+        base_dir = output_dir.expanduser().resolve()
         base_dir.mkdir(parents=True, exist_ok=True)
         if args.playlist:
             return process_playlist(

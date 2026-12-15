@@ -1,4 +1,4 @@
-# LingQ Video Automation
+# Immersion Extract
 
 Prepare YouTube videos and entire playlists for language study in [LingQ](https://www.lingq.com/) using [yt-dlp](https://github.com/yt-dlp/yt-dlp), FFmpeg and MacWhisper on macOS.
 
@@ -30,13 +30,13 @@ Currently supports **Korean (`ko`) and Spanish (`es`)**. This is an independent 
 | Downloaded MacWhisper model | Transcription in the selected language |
 | Supported browser (optional) | YouTube authentication; Chrome is the default |
 
-Python 3.10+ is the recommended baseline for this repository; a formal version/platform compatibility matrix has not been established. Windows and Linux are not supported by the current MacWhisper workflow.
+Windows and Linux are not supported by the current MacWhisper workflow.
 
 ## Installation
 
 ### 1. Get the project
 
-Clone the repository using its GitHub clone URL, or download and extract the project. Open Terminal in the directory containing `run_lingq_videos.sh` and `lingq_videos.py`.
+Open Terminal in the project folder, then make the launcher executable:
 
 ```bash
 chmod +x run_lingq_videos.sh
@@ -60,7 +60,7 @@ If you install yt-dlp through another package manager, ensure the JavaScript cha
 2. Install its command-line tool (in the app, see **Settings → Advanced → Command-Line Tool**; the location may vary by version).
 3. Download the model(s) you intend to use and complete any macOS permissions prompts.
 
-The following are the model IDs configured by the script, not general recommendations for every MacWhisper version:
+Default models:
 
 | Language | CLI option | Default MacWhisper model ID |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ Replace `PLAYLIST_ID` with a real playlist ID. The script processes accessible, 
 
 ### Process individual videos
 
-Create a local `youtube_urls.txt` beside `lingq_videos.py` with one YouTube video URL per line. This file is intentionally ignored by Git.
+Create a local `youtube_urls.txt` beside `lingq_videos.py` with one YouTube video URL per line.
 
 ```text
 # Replace these placeholders with real video IDs.
@@ -122,7 +122,7 @@ Blank lines and lines beginning with `#` are ignored. Duplicate URL strings are 
 ./run_lingq_videos.sh ~/Documents/my_video_urls.txt -l es
 ```
 
-Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs to prevent the shell from interpreting `?` or `&`. Use plain URLs, not Markdown link syntax.
+Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs to prevent the shell from interpreting `?` or `&`.
 
 ### Command-line options
 
@@ -131,7 +131,7 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `urls` (positional) | Path to a file of individual video URLs | `youtube_urls.txt` beside the Python script |
 | `--playlist URL`, `--pl URL` | Process a YouTube playlist instead of a URL list | None |
 | `--language {ko,es}`, `-l {ko,es}` | Transcript language | `ko` |
-| `--output-dir PATH` | Destination directory | `~/Lingq_Videos` |
+| `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
 | `--model MODEL_ID` | Override the MacWhisper model | Language-specific model above |
 | `--browser NAME`, `-b NAME`, `--cookies-from-browser NAME` | Browser from which yt-dlp reads cookies | `chrome` |
 | `--no-browser-cookies` | Disable browser cookie extraction | Off |
@@ -160,11 +160,17 @@ Supported browsers: `chrome`, `firefox`, `safari`, `brave`, `edge`. The browser 
 
 The script passes `--cookies-from-browser chrome` to yt-dlp by default for metadata, audio and subtitle requests. Use a browser profile that can access the videos; macOS may request keychain or cookie database permissions. The script does not export a cookie file. Browser login is not a guarantee that YouTube will permit a download.
 
-The script also passes `--ignore-config`, so options in your global yt-dlp configuration do not automatically affect it. Never commit cookies, browser data, credentials or private URL lists to Git.
+The script also passes `--ignore-config`, so options in your global yt-dlp configuration do not automatically affect it.
 
 ## Output and LingQ import
 
-Output defaults to `~/Lingq_Videos`, outside the repository.
+Output goes to `~/Lingq_Videos` by default. To use a different location or folder name, copy the example config file and edit its `directory` line:
+
+```bash
+cp config.example.ini config.ini
+```
+
+`--output-dir` overrides the config file for a single run. After changing the folder, move your existing output there, or it will be downloaded and transcribed again.
 
 ### Playlist mode
 
@@ -273,7 +279,6 @@ These checks validate output structure, **not transcription accuracy against the
 - When changing MacWhisper models for an existing download, use `--force` to ensure the cached transcript is regenerated.
 - Playlist output is language-specific. To process the same playlist in another language, choose a different `--output-dir`. The script records and checks the existing playlist language. Individual-video mode instead uses language subfolders.
 - Episode-level errors do not stop the entire batch. The program returns a nonzero exit status when there are partial or failed episodes. Inspect `Reports/_playlist_report.json` (playlist mode) or `PROCESSING_REPORT.json` (individual videos).
-- Older individual-video upload filenames are moved to `Previous_Version_Files/` when found. Existing legacy MP4s are left untouched.
 
 ## Troubleshooting
 
@@ -312,27 +317,9 @@ Not every video has captions in the requested language. Missing tracks are norma
 
 ### Large playlists or interrupted runs
 
-Stop with `Ctrl+C` if repeated errors occur. The current implementation processes episodes sequentially and has no playlist-size limit or automatic stop after repeated failures. Fix the issue, test one video and rerun the same playlist; existing successful artifacts can be reused.
+Episodes are processed one at a time. If errors repeat, fix the issue, test one video and rerun the same playlist; existing successful artifacts can be reused.
 
 ## Development and tests
-
-```text
-.
-├── lingq_videos.py          # Main workflow and CLI
-├── run_lingq_videos.sh      # zsh launcher
-├── tests/
-│   ├── test_transcripts.py  # Caption selection, cleanup, grouping and QA
-│   ├── test_single_video.py # URL-list mode, end to end
-│   ├── test_playlist.py     # Playlist mode, end to end
-│   ├── helpers.py           # Shared test setup
-│   └── fake_tool.py         # Stand-in for yt-dlp, ffmpeg and mw
-├── .github/workflows/       # Runs the tests on GitHub
-├── README.md
-├── LICENSE
-└── .gitignore
-```
-
-`youtube_urls.txt` is a local input file, created as needed, and is not intended to be tracked.
 
 Run the test suite from the project directory:
 
@@ -340,8 +327,8 @@ Run the test suite from the project directory:
 python3 -m unittest discover -s tests -v
 ```
 
-Tests cover transcript parsing and grouping, source separation, Spanish and Korean handling, preservation of repetitions, manual-caption priority and fallback, output layout, caching, forced transcription and partial failures. External tools are simulated in the workflow tests. A passing suite does not establish compatibility with the live YouTube service, installed MacWhisper models or current LingQ import behavior; those require a local smoke test.
+Tests cover transcript parsing and grouping, source separation, Spanish and Korean handling, preservation of repetitions, manual-caption priority and fallback, output layout, caching, forced transcription and partial failures. External tools are simulated in the workflow tests.
 
 ## Responsible use
 
-Only download and process content you have permission to use. Respect copyright, platform terms and access restrictions. Keep downloaded media, transcripts and personal URL lists out of the repository. This project is licensed under the [MIT License](LICENSE).
+Only download and process content you have permission to use. Respect copyright, platform terms and access restrictions. This project is licensed under the [MIT License](LICENSE).

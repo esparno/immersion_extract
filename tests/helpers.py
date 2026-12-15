@@ -39,10 +39,11 @@ class FakeToolsTestCase(unittest.TestCase):
         self.env["PATH"] = str(bin_dir) + os.pathsep + self.env.get("PATH", "")
         self.env["FAKE_TOOL_LOG"] = str(self.log)
 
-    def run_script(self, *args, script=SCRIPT, expect=0):
+    def run_script(self, *args, script=SCRIPT, expect=0, pass_output_dir=True):
         """Run the script, assert its exit code and return the completed process."""
+        output_args = ["--output-dir", str(self.out)] if pass_output_dir else []
         result = subprocess.run(
-            [sys.executable, str(script), "--output-dir", str(self.out), *map(str, args)],
+            [sys.executable, str(script), *output_args, *map(str, args)],
             capture_output=True,
             text=True,
             cwd=self.root,

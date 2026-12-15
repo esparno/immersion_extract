@@ -26,6 +26,7 @@ htmlcov/
 # Personal inputs and authentication material
 /youtube_urls.txt
 /youtube_urls.local.txt
+/config.ini
 .env
 .env.*
 !.env.example
@@ -48,15 +49,12 @@ cookies-*.txt
 **/YouTube_Auto_LingQ_SRT/
 **/Text_Backups/
 **/Reports/
-**/Previous_Version_Files/
 **/audio_download_*/
 **/manual_subs_*/
 **/auto_subs_*/
 
 # Individual-video artifacts, even with a custom output directory
-# Keep patterns specific so future JSON/SRT test fixtures can be tracked.
 audio.mp3
-video.mp4
 youtube_url.txt
 playlist_episodes.txt
 LingQ_UPLOAD*.srt

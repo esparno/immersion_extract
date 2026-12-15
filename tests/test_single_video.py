@@ -87,15 +87,13 @@ class SingleVideoTests(FakeToolsTestCase):
         self.run_script(urls, "--language", "es", "--force")
         self.assertEqual(len(self.calls("mw")), 2)
 
-    def test_existing_audio_and_legacy_video_are_left_alone(self):
-        folder = self.out / "Legacy video__abcboth"
+    def test_existing_audio_is_reused(self):
+        folder = self.out / "Earlier title__abcboth"
         folder.mkdir(parents=True)
-        (folder / "video.mp4").write_bytes(b"EXISTING VIDEO")
         (folder / "audio.mp3").write_bytes(b"EXISTING MP3")
 
         self.run_script(self.write_urls("both"))
 
-        self.assertEqual((folder / "video.mp4").read_bytes(), b"EXISTING VIDEO")
         self.assertEqual((folder / "audio.mp3").read_bytes(), b"EXISTING MP3")
         self.assertEqual(self.calls("yt-dlp", "--extract-audio"), [])
         self.assertTrue((folder / "ko" / "LingQ_UPLOAD_MACWHISPER.srt").is_file())
@@ -110,7 +108,7 @@ class SingleVideoTests(FakeToolsTestCase):
         reference = self.video_folder("both") / "youtube_url.txt"
         self.assertEqual(reference.read_text(encoding="utf-8"), expected)
 
-        # Older versions wrote only the URL, so a rerun should upgrade the file.
+        # A rerun should refresh the file even when everything else is cached.
         reference.write_text(url + "\n", encoding="utf-8")
         self.run_script(urls)
         self.assertEqual(reference.read_text(encoding="utf-8"), expected)
@@ -177,18 +175,15 @@ class SingleVideoTests(FakeToolsTestCase):
         self.assertEqual(report["status"], "partial")
         self.assertEqual(report["sources"]["MACWHISPER"]["status"], "failed")
 
-    def test_default_url_file_is_used_and_legacy_files_are_archived(self):
+    def test_default_url_file_is_used(self):
         script_dir = self.root / "script"
         script_dir.mkdir()
         shutil.copyfile(SCRIPT, script_dir / "lingq_videos.py")
         (script_dir / "youtube_urls.txt").write_text("https://youtube.com/watch?v=both\n")
-        folder = self.out / "Example__abcboth" / "ko"
-        folder.mkdir(parents=True)
-        (folder / "LingQ_UPLOAD_YOUTUBE.srt").write_text("legacy data")
 
         self.run_script(script=script_dir / "lingq_videos.py")
 
-        self.assertTrue((folder / "Previous_Version_Files/LingQ_UPLOAD_YOUTUBE.srt").is_file())
+        folder = next(self.out.glob("*__abcboth")) / "ko"
         for source in SOURCES:
             self.assertTrue((folder / f"LingQ_UPLOAD_{source}.srt").is_file())
 
