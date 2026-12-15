@@ -1,0 +1,72 @@
+# macOS filesystem and archive metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+__MACOSX/
+
+# Python bytecode, environments, and test tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.envrc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local editor configuration
+.idea/
+.vscode/
+*.swp
+
+# Personal inputs and authentication material
+/youtube_urls.txt
+/youtube_urls.local.txt
+.env
+.env.*
+!.env.example
+cookies.txt
+cookies-*.txt
+*_cookies.txt
+
+# Generated output (default output lives outside the repository)
+/Lingq_Videos/
+/output/
+/outputs/
+**/LingQ_Bulk_Import/
+**/MP3/
+**/MacWhisper_LingQ_SRT/
+**/MacWhisper_Original_JSON/
+**/MacWhisper_Original_SRT/
+**/YouTube_Manual_Original_SRT/
+**/YouTube_Manual_LingQ_SRT/
+**/YouTube_Auto_Original_SRT/
+**/YouTube_Auto_LingQ_SRT/
+**/Text_Backups/
+**/Reports/
+**/Previous_Version_Files/
+**/audio_download_*/
+**/manual_subs_*/
+**/auto_subs_*/
+
+# Individual-video artifacts, even with a custom output directory
+# Keep patterns specific so future JSON/SRT test fixtures can be tracked.
+audio.mp3
+video.mp4
+youtube_url.txt
+playlist_episodes.txt
+LingQ_UPLOAD*.srt
+LingQ_BACKUP*.txt
+YouTube_MANUAL_RAW.srt
+YouTube_AUTO_RAW.srt
+MacWhisper_RAW.json
+MacWhisper_ORIGINAL_SEGMENTS.srt
+PROCESSING_REPORT.json
+*.partial.json
+*.part
+*.ytdl
+*.log
