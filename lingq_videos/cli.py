@@ -20,6 +20,7 @@ from .settings import (
     load_settings,
 )
 from .tools import ensure_tools
+from .upload import DEFAULT_REQUEST_MB, MIB, find_api_key, make_plan, run_upload
 
 
 # The folder holding config.ini and youtube_urls.txt.
@@ -38,7 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Define the command-line options."""
     parser = argparse.ArgumentParser(
         prog=os.environ.get("LINGQ_VIDEOS_COMMAND", "python3 -m lingq_videos"),
-        description="YouTube → MP3 + timed SRT for LingQ (audio only, no video download)",
+        description="YouTube → MP3 + timed SRT for LingQ (audio only, no video download). "
+        "Run '... upload --help' for the command that sends a finished bulk folder to LingQ.",
     )
     parser.add_argument(
         "urls",
@@ -146,8 +148,129 @@ def read_url_file(path: Path) -> list[str]:
     return urls
 
 
+def build_upload_parser() -> argparse.ArgumentParser:
+    """Define the options of the upload command."""
+    command = os.environ.get("LINGQ_VIDEOS_COMMAND", "python3 -m lingq_videos")
+    parser = argparse.ArgumentParser(
+        prog=f"{command} upload",
+        description="Upload a bulk folder's MP3/SRT pairs to LingQ as the lessons of a course. "
+        f"The API key comes from the LINGQ_API_KEY environment variable, or api_key under "
+        f"[lingq] in {CONFIG_FILENAME}.",
+    )
+    parser.add_argument(
+        "folder",
+        type=Path,
+        help="The bulk folder (one with LingQ_Bulk_Import in it), or its name in the output folder",
+    )
+    parser.add_argument(
+        "--course",
+        type=int,
+        metavar="ID",
+        help="Add the lessons to this existing course (the number in its LingQ address) "
+        "instead of making a new one",
+    )
+    parser.add_argument(
+        "--title",
+        help="Name for a new course (default: the folder's name, shortened to fit)",
+    )
+    parser.add_argument(
+        "--language",
+        "-l",
+        type=_language_argument,
+        metavar="CODE",
+        help="LingQ language code (default: the language the folder was downloaded in)",
+    )
+    parser.add_argument(
+        "-n",
+        "--limit",
+        type=int,
+        metavar="COUNT",
+        help="Upload at most COUNT lessons this run; run it again for the next ones, which go "
+        f"to the same course. 0 means no limit (default: upload under [limits] in "
+        f"{CONFIG_FILENAME}, else no limit)",
+    )
+    parser.add_argument(
+        "--request-mb",
+        type=float,
+        metavar="MB",
+        help="Largest request to send, in megabytes; lessons are grouped into requests up to "
+        f"this size (default: upload_request_mb under [limits] in {CONFIG_FILENAME}, "
+        f"else {DEFAULT_REQUEST_MB})",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help=f"Where to look for a folder given by name (default: {CONFIG_FILENAME} setting)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show what would be uploaded without sending anything",
+    )
+    return parser
+
+
+def upload_command(argv: list[str]) -> int:
+    """Run the upload command."""
+    args = build_upload_parser().parse_args(argv)
+    try:
+        if args.course is not None and args.title:
+            raise WorkflowError("--title names a new course; it can't be used with --course")
+        settings = load_settings(PROJECT_DIR / CONFIG_FILENAME)
+        folder = args.folder.expanduser()
+        if not folder.is_dir():
+            folder = (args.output_dir or settings.output_dir).expanduser() / args.folder
+        if not folder.is_dir():
+            raise WorkflowError(f"Folder not found: {args.folder}")
+        limit = args.limit if args.limit is not None else settings.upload_limit
+        megabytes = args.request_mb if args.request_mb is not None else settings.upload_request_mb
+        plan, record = make_plan(
+            folder.resolve(),
+            language=args.language,
+            course=args.course,
+            title=args.title,
+            limit=limit if limit and limit > 0 else None,
+            request_bytes=int((megabytes or DEFAULT_REQUEST_MB) * MIB),
+        )
+        count = sum(len(batch) for batch in plan.batches)
+        target = (
+            f"course {plan.course_id}" if plan.course_id else f"a new course, {plan.course_title!r}"
+        )
+        print(f"{folder.name}: {count} lessons to upload to {target} ({plan.language})")
+        if plan.already_uploaded:
+            print(f"  {plan.already_uploaded} already uploaded, skipped")
+        if plan.remaining:
+            print(f"  {plan.remaining} more left for the next run (limit)")
+        for note in plan.skipped:
+            print(f"  Note: {note}")
+        if args.dry_run:
+            for number, batch in enumerate(plan.batches, 1):
+                total = sum(lesson.size for _, lesson in batch) / MIB
+                print(f"  Request {number}: {len(batch)} lessons, {total:.0f} MB")
+                for position, lesson in batch:
+                    print(f"    {position:>3}. {lesson.title}  ({lesson.size / MIB:.1f} MB)")
+            print("Dry run: nothing was sent.")
+            return 0
+        if not count:
+            print("Nothing to upload.")
+            return 0
+        key = find_api_key(settings.lingq_api_key)
+        status = run_upload(folder.resolve(), plan, record, key)
+        print("Finished." if not status else "Finished, but some lessons were not uploaded.")
+        return status
+    except WorkflowError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\nStopped. Run the same command again to continue.", file=sys.stderr)
+        return 130
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Run the command line: a single playlist or a file of video URLs."""
+    """Run the command line: a single playlist or a file of video URLs, or the upload command."""
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "upload":
+        return upload_command(argv[1:])
     args = build_parser().parse_args(argv)
     try:
         ensure_tools()

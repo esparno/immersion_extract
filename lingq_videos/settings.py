@@ -36,9 +36,10 @@ CONFIG_KEYS = {
     "output": {"directory", "language", "playlist_layout", "urls_layout"},
     "transcription": {"macwhisper", "format"},
     "models": {"default"},  # and one setting for each language code
-    "limits": {"playlist", "urls"},
+    "limits": {"playlist", "urls", "upload", "upload_request_mb"},
     "order": {"reverse_playlist", "reverse_urls"},
     "import": {"priority"},
+    "lingq": {"api_key"},
 }
 
 
@@ -53,10 +54,13 @@ class Settings:
     models: dict[str, str]
     language: str | None
     languages: LanguageSettings
+    lingq_api_key: str | None
     playlist_layout: str
     urls_layout: str
     playlist_limit: int | None
     urls_limit: int | None
+    upload_limit: int | None
+    upload_request_mb: float | None
     playlist_reverse: bool
     urls_reverse: bool
 
@@ -154,6 +158,17 @@ def _limit(key: str, value: str | None) -> int | None:
     return number if number > 0 else None
 
 
+def _megabytes(key: str, value: str | None) -> float | None:
+    """Parse a size in megabytes; blank or 0 means the built-in size."""
+    try:
+        number = float(value or 0)
+    except ValueError:
+        raise ValueError(f"{key} under [limits] must be a number of megabytes") from None
+    if number < 0:
+        raise ValueError(f"{key} under [limits] can't be negative")
+    return number or None
+
+
 def load_settings(config_file: Path) -> Settings:
     """Read the config file, using defaults for anything it doesn't set.
 
@@ -169,10 +184,13 @@ def load_settings(config_file: Path) -> Settings:
             "urls_layout": _choice(values, "urls_layout", LAYOUTS, DEFAULT_URLS_LAYOUT),
             "playlist_limit": _limit("playlist", values.get("playlist")),
             "urls_limit": _limit("urls", values.get("urls")),
+            "upload_limit": _limit("upload", values.get("upload")),
+            "upload_request_mb": _megabytes("upload_request_mb", values.get("upload_request_mb")),
             "playlist_reverse": _yes_no(values, "reverse_playlist"),
             "urls_reverse": _yes_no(values, "reverse_urls"),
             "language": language_code(values["language"]) if "language" in values else None,
             "languages": parse_language_sections(language_sections),
+            "lingq_api_key": values.get("api_key"),
         }
     except ValueError as exc:
         raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc

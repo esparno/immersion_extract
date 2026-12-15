@@ -29,6 +29,26 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual(loaded.transcript_format, "srt")
         self.assertEqual(loaded.models, {})
 
+    def test_the_lingq_api_key_setting(self):
+        self.assertIsNone(settings.load_settings(self.config).lingq_api_key)
+        self.assertEqual(self.load("[lingq]\napi_key = abc123\n").lingq_api_key, "abc123")
+        with self.assertRaises(errors.WorkflowError):
+            self.load("[lingq]\napi_key =\n")
+        with self.assertRaises(errors.WorkflowError):
+            self.load("[lingq]\ntoken = abc\n")
+
+    def test_the_upload_limit_setting(self):
+        self.assertIsNone(settings.load_settings(self.config).upload_limit)
+        self.assertEqual(self.load("[limits]\nupload = 3\n").upload_limit, 3)
+        self.assertIsNone(self.load("[limits]\nupload = 0\n").upload_limit)
+        self.assertIsNone(settings.load_settings(self.config).upload_request_mb)
+        self.assertEqual(self.load("[limits]\nupload_request_mb = 150\n").upload_request_mb, 150)
+        self.assertEqual(self.load("[limits]\nupload_request_mb = 0.5\n").upload_request_mb, 0.5)
+        self.assertIsNone(self.load("[limits]\nupload_request_mb = 0\n").upload_request_mb)
+        for bad in ("lots", "-5"):
+            with self.assertRaises(errors.WorkflowError):
+                self.load(f"[limits]\nupload_request_mb = {bad}\n")
+
     def test_limit_settings(self):
         defaults = settings.load_settings(self.config)
         self.assertEqual((defaults.playlist_limit, defaults.urls_limit), (None, None))

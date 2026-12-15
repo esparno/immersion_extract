@@ -30,6 +30,7 @@ Import the MP3 and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's fo
 - Regroup short MacWhisper segments into readable timed subtitles without paraphrasing the recognized speech.
 - Keep the original captions and MacWhisper output, so reruns don't repeat finished work.
 - Continue with other videos when an episode fails.
+- Upload a finished bulk folder to LingQ as a course, with `upload`.
 
 ## Requirements
 
@@ -296,13 +297,42 @@ LingQ cuts a lesson's title at 60 bytes, and a letter with an accent takes two b
 
 An episode with no usable transcript gets no SRT. In playlist mode it is also left out of `LingQ_Bulk_Import/`.
 
-To import:
+To import by hand:
 
 1. Switch LingQ to the study language and choose a course.
 2. Import the SRT files with their matching MP3s. Start with one pair and check that the audio and timestamps line up.
 3. Copy titles and URLs from `episodes.txt` or `info.txt` if you want them on the lessons.
 
-This tool prepares local files; it does not upload anything to LingQ.
+Or send a bulk folder to LingQ with the [upload command](#uploading-to-lingq). Nothing is uploaded unless you run it.
+
+## Uploading to LingQ
+
+`upload` sends the MP3/SRT pairs of a finished bulk folder to LingQ as the lessons of a course, the same way LingQ's "Lessons in Bulk" page does.
+
+```bash
+immersion-extract upload "$HOME/Lingq_Videos/Playlist Title__PLAYLIST_ID" --dry-run   # look first
+immersion-extract upload "Playlist Title__PLAYLIST_ID"                                 # a folder name works too
+```
+
+**Setup.** Get your API key from your LingQ account settings. Set it as the `LINGQ_API_KEY` environment variable, for example `export LINGQ_API_KEY=...` in `~/.zshrc`. Or put `api_key = ...` under `[lingq]` in `config.ini`, which is kept out of git. The variable wins if both are set. Never put the key in a file that is committed or shared.
+
+| Option | What it does | Default |
+| --- | --- | --- |
+| `FOLDER` | The bulk folder (it has a `LingQ_Bulk_Import` folder), or its name inside the output folder | Required |
+| `--course ID` | Add the lessons to this existing course (the number in its LingQ address) | A new course |
+| `--title NAME` | Name of the new course | The folder's name without its ID, shortened to 60 bytes |
+| `--language CODE` | LingQ's code for the language | The language the folder was downloaded in; a regional code such as `pt-br` is sent as `pt` |
+| `--output-dir DIR` | Where to look for a folder given by name | `config.ini` setting |
+| `--limit COUNT`, `-n COUNT` | Optional. Upload at most this many lessons in this run; run it again for the next ones, which go to the same course. Without it, everything in the folder is uploaded. `0` is no limit | `upload` under `[limits]` in `config.ini`, else no limit |
+| `--request-mb MB` | Largest request to send, in megabytes. Lessons are grouped into requests up to this size and sent one after another | `upload_request_mb` under `[limits]`, else 195 |
+| `--dry-run` | List what would be sent, in order, without sending anything or needing a key | Off |
+
+- Lessons are titled by their file names and ordered as in the playlist. They go in requests of up to 195 MB each (LingQ's servers refuse requests of about 200 MB or more, with an HTTP 413 error), one request at a time, so a failure loses little. A lesson too big for one request is left out with a note.
+- Lessons that LingQ accepted are recorded in `Extras/lingq_upload.json`, with the course. Run it again and those are skipped; new episodes go to the same course. Lessons LingQ refused are listed and tried again next time.
+- It stops if the folder still has names waiting to be shortened (finish the download run first), and leaves out any pair missing its MP3 or SRT, or with audio over LingQ's 200 MB limit.
+- Lessons are private. Test with `--dry-run`, then with a few episodes on a course you can delete.
+
+**This relies on LingQ's own import page, not on a documented API.** The request format was read from LingQ's website, so LingQ can change it and break the command. The 60-byte limit for course titles is a guess based on lesson titles. Check LingQ's terms about automated use of your account.
 
 ## Transcript handling and quality checks
 
