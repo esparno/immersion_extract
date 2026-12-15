@@ -91,6 +91,27 @@ class PlaylistTests(FakeToolsTestCase):
         self.assertEqual(list(extras.rglob("*.mp3")), [])
         self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 3)
 
+    def test_episode_without_an_allowed_source_leaves_bulk_import_and_can_return(self):
+        self.run_script("--pl", PLAYLIST_URL)
+        names = self.bulk_names()
+        self.assertEqual(len(names), 6)
+        extras = self.playlist_folder() / "Extras"
+
+        # Only one episode has manual captions, so the other two no longer qualify.
+        self.write_config(**{"import": {"priority": "manual"}})
+        self.run_script("--pl", PLAYLIST_URL, expect=1)
+
+        self.assertEqual(self.bulk_names(), [f"{MANUAL_STEM}.mp3", f"{MANUAL_STEM}.srt"])
+        self.assertEqual(len(list(extras.rglob("*.mp3"))), 2)
+
+        self.write_config(**{"import": {"priority": "manual, macwhisper"}})
+        self.run_script("--pl", PLAYLIST_URL)
+
+        self.assertEqual(self.bulk_names(), names)
+        self.assertEqual(list(extras.rglob("*.mp3")), [])
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 3)
+        self.assertEqual(len(self.calls("mw")), 2)
+
     def test_episodes_using_automatic_captions_are_listed(self):
         self.run_script("--pl", PLAYLIST_URL, "--macwhisper", "never", expect=1)
 
