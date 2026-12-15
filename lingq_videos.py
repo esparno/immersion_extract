@@ -76,10 +76,11 @@ LEGACY_FILENAMES = (
 
 
 class WorkflowError(Exception):
-    pass
+    """An expected failure, reported to the user as a message."""
 
 
 def utc_now() -> str:
+    """Return the current UTC time as an ISO 8601 string, for reports."""
     return datetime.now(timezone.utc).isoformat()
 
 
@@ -110,6 +111,7 @@ def run(command: list[str], *, capture: bool = False, cwd: Path | None = None) -
 
 
 def ensure_tools() -> None:
+    """Stop early if yt-dlp, ffmpeg or ffprobe is not installed."""
     missing = [app for app in ("yt-dlp", "ffmpeg", "ffprobe") if not shutil.which(app)]
     if missing:
         raise WorkflowError(
@@ -118,10 +120,12 @@ def ensure_tools() -> None:
 
 
 def is_valid_file(path: Path) -> bool:
+    """Return True if the path is a file that is not empty."""
     return path.is_file() and path.stat().st_size > 0
 
 
 def slug(text: str) -> str:
+    """Turn a title into a safe file or folder name of up to 88 characters."""
     text = unicodedata.normalize("NFC", text)
     text = re.sub(r"[/\\\x00-\x1f:<>|?*\"]", " ", text)
     text = re.sub(r"\s+", " ", text).strip(" .")
@@ -129,6 +133,7 @@ def slug(text: str) -> str:
 
 
 def get_info(url: str, cookie_args: list[str]) -> dict[str, Any]:
+    """Fetch the metadata for a single video without downloading it."""
     raw = run(
         ["yt-dlp", "--ignore-config", "--no-playlist", "--no-warnings", "-J", *cookie_args, url],
         capture=True,
@@ -257,10 +262,12 @@ def download_youtube_subtitles(
 
 
 def milliseconds(h: str, m: str, s: str, ms: str) -> int:
+    """Convert the parts of a subtitle timestamp to milliseconds."""
     return ((int(h) * 60 + int(m)) * 60 + int(s)) * 1000 + int(ms)
 
 
 def srt_timestamp(ms: int) -> str:
+    """Format milliseconds as an SRT timestamp (HH:MM:SS,mmm)."""
     ms = max(0, int(ms))
     h, r = divmod(ms, 3600000)
     m, r = divmod(r, 60000)
@@ -269,8 +276,10 @@ def srt_timestamp(ms: int) -> str:
 
 
 def prepare_text(raw_text: str) -> str:
-    # Remove subtitle markup and *only* unambiguously structural speaker labels.
-    # This is not grammar or speech cleanup. In particular, never deduplicate.
+    """Strip subtitle markup, speaker labels and [music]-style markers only.
+
+    Spoken words are never corrected or deduplicated.
+    """
     lines = []
     for line in str(raw_text).replace("\\N", "\n").splitlines():
         line = re.sub(r"\{\\[^}]*\}", "", line)  # subtitle positioning codes
@@ -287,6 +296,7 @@ def prepare_text(raw_text: str) -> str:
 
 
 def parse_srt(source: str) -> list[dict[str, Any]]:
+    """Read SRT text into a list of cues with start, end and text."""
     cues = []
     source = source.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     for block in re.split(r"\n\s*\n", source.strip()):
@@ -329,6 +339,7 @@ def repair_timing_jitter(cues: list[dict[str, Any]]) -> int:
 
 
 def parse_macwhisper_json(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Turn MacWhisper's JSON segments into cleaned, validated cues."""
     raw = data.get("segments")
     if not isinstance(raw, list) or not raw:
         raise WorkflowError("MacWhisper JSON has no usable 'segments' array")
@@ -379,6 +390,7 @@ def group_macwhisper_cues(cues: list[dict[str, Any]], language: str) -> list[dic
     pending: list[dict[str, Any]] = []
 
     def emit() -> None:
+        """Combine the pending segments into one cue and start a new group."""
         if not pending:
             return
         result.append(
@@ -465,6 +477,7 @@ def count_overlong_cues(cues: list[dict[str, Any]], language: str) -> int:
 
 
 def validate_cues(cues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Check that there are cues, with positive durations and in time order."""
     if not cues:
         raise WorkflowError("Transcript contains no spoken text")
     for i, cue in enumerate(cues):
@@ -477,6 +490,7 @@ def validate_cues(cues: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def render_srt(cues: list[dict[str, Any]]) -> str:
+    """Format cues as SRT subtitle text."""
     return (
         "\n\n".join(
             f"{i}\n{srt_timestamp(cue['start'])} --> {srt_timestamp(cue['end'])}\n{cue['text']}"
@@ -487,10 +501,12 @@ def render_srt(cues: list[dict[str, Any]]) -> str:
 
 
 def render_txt(cues: list[dict[str, Any]]) -> str:
+    """Format cues as plain text without timestamps."""
     return "\n\n".join(cue["text"] for cue in cues) + "\n"
 
 
 def save_text_atomic(path: Path, content: str) -> None:
+    """Write a file in one step, so an interruption can't leave it half written."""
     temp = path.with_suffix(path.suffix + ".partial")
     try:
         temp.write_text(content, encoding="utf-8")
@@ -507,6 +523,7 @@ def transcribe(
     force: bool,
     raw_name: str = "MacWhisper_RAW.json",
 ) -> Path:
+    """Run MacWhisper on an MP3 and save its JSON, reusing an earlier result."""
     raw_file = folder / raw_name
     if is_valid_file(raw_file) and not force:
         print("    MacWhisper JSON already exists; reusing (pass --force to re-transcribe)")
@@ -549,6 +566,7 @@ def transcribe(
 
 
 def audio_duration_ms(path: Path) -> int | None:
+    """Return the audio length in milliseconds, or None if it can't be read."""
     try:
         output = run(
             [
@@ -575,6 +593,7 @@ def audit(
     audio_ms: int | None = None,
     auto_captions: bool = False,
 ) -> dict[str, Any]:
+    """Check that the SRT and TXT match the cues, and collect warnings to review."""
     round_trip = parse_srt(srt)
     if round_trip != cues:
         raise WorkflowError("QA failed: SRT round-trip modified the transcript")
@@ -613,6 +632,7 @@ def audit(
 
 
 def write_manifest(path: Path, data: dict[str, Any]) -> None:
+    """Save a report or index as formatted JSON."""
     save_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
@@ -657,6 +677,7 @@ def archive_legacy_files(lang_folder: Path) -> None:
 def process(
     url: str, base_dir: Path, lang: str, cookies: list[str], force: bool, model_override: str | None
 ) -> Path:
+    """Download and transcribe one video into its own folder (URL-list mode)."""
     print(f"\nChecking: {url}", flush=True)
     info = get_info(url, cookies)
     video_id = str(info["id"])
@@ -846,6 +867,7 @@ def get_playlist_info(url: str, cookies: list[str]) -> tuple[dict[str, Any], lis
 
 
 def load_episode_names(path: Path) -> dict[str, str]:
+    """Load the saved video ID to filename index for a playlist."""
     if not path.is_file():
         return {}
     try:
@@ -867,6 +889,7 @@ def load_episode_names(path: Path) -> dict[str, str]:
 
 
 def choose_episode_stem(video_id: str, title: str, names: dict[str, str]) -> str:
+    """Pick a unique filename for an episode and keep it on later runs."""
     if video_id in names:
         return names[video_id]
     desired = slug(title)
@@ -902,6 +925,7 @@ def copy_for_import(source: Path, destination: Path) -> None:
 
 
 def write_playlist_urls(folder: Path, title: str, entries: list[dict[str, str]]) -> None:
+    """Write the list of episode titles and links for a playlist."""
     lines = [f"Playlist: {title}", "", "Episode title | YouTube URL", ""]
     for index, episode in enumerate(entries, 1):
         lines.append(f"{index:03}. {episode['title']} | {episode['url']}")
@@ -909,6 +933,7 @@ def write_playlist_urls(folder: Path, title: str, entries: list[dict[str, str]])
 
 
 def create_playlist_folders(folder: Path) -> dict[str, Path]:
+    """Create the per-type playlist folders and return their paths."""
     paths = {key: folder / part for key, part in PLAYLIST_FOLDERS.items()}
     for path in paths.values():
         path.mkdir(parents=True, exist_ok=True)
@@ -1069,6 +1094,10 @@ def process_playlist(
     force: bool,
     model_override: str | None,
 ) -> int:
+    """Process every video in a playlist and write a summary report.
+
+    Returns the exit status: 0 if all episodes completed, otherwise 1.
+    """
     info, episodes = get_playlist_info(playlist_url, cookies)
     playlist_id = slug(str(info.get("id") or "playlist"))
     title = " ".join(str(info.get("title") or "YouTube Playlist").split())
@@ -1164,6 +1193,7 @@ def process_playlist(
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Define the command-line options."""
     parser = argparse.ArgumentParser(
         description="YouTube → MP3 + LingQ timed SRT & TXT (no video download)"
     )
@@ -1264,6 +1294,7 @@ def process_url_list(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the command line: a single playlist or a file of video URLs."""
     args = build_parser().parse_args(argv)
     cookies = [] if args.no_browser_cookies else ["--cookies-from-browser", args.browser]
     try:

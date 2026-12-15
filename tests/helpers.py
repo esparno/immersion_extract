@@ -20,6 +20,7 @@ class FakeToolsTestCase(unittest.TestCase):
     """Runs the real script in a temporary directory with fake external tools."""
 
     def setUp(self):
+        """Create a temporary directory and put the fake tools first on PATH."""
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -70,4 +71,5 @@ class FakeToolsTestCase(unittest.TestCase):
         ]
 
     def read_json(self, path):
+        """Load a JSON file written by the script."""
         return json.loads(path.read_text(encoding="utf-8"))

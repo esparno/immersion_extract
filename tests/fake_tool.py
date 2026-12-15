@@ -34,10 +34,12 @@ MACWHISPER_SEGMENTS = [
 
 
 def value_after(args, flag):
+    """Return the argument that follows a command-line flag."""
     return args[args.index(flag) + 1]
 
 
 def video_metadata(url):
+    """Build yt-dlp's JSON for a fake video, based on the ID in its URL."""
     kind = next((k for k in VIDEO_KINDS if f"v={k}" in url), "missing")
     vtt = [{"ext": "vtt"}]
     return {
@@ -50,6 +52,7 @@ def video_metadata(url):
 
 
 def download_captions(args):
+    """Write a small caption file, as yt-dlp would."""
     is_auto = "--write-auto-subs" in args
     # Each download must explicitly disable the other caption type.
     if ("--no-write-subs" if is_auto else "--no-write-auto-subs") not in args:
@@ -69,6 +72,7 @@ def download_captions(args):
 
 
 def download_audio(args):
+    """Write a placeholder MP3 after checking the requested options."""
     if "--audio-format" not in args or value_after(args, "--audio-format") != "mp3":
         sys.exit(15)
     if "-f" not in args or value_after(args, "-f") != "bestaudio/best":
@@ -78,6 +82,7 @@ def download_audio(args):
 
 
 def yt_dlp(args):
+    """Act as yt-dlp for metadata, caption and audio requests."""
     if "-J" in args:
         print(json.dumps(PLAYLIST if "--flat-playlist" in args else video_metadata(args[-1])))
     elif "--skip-download" in args:
@@ -90,6 +95,7 @@ def yt_dlp(args):
 
 
 def macwhisper(args):
+    """Act as `mw transcribe`, or fail if a test asks for that."""
     if "transcribe" not in args:
         sys.exit(3)
     failing = os.environ.get("FAKE_MW_FAIL_IF_PATH_CONTAINS")
@@ -102,6 +108,7 @@ def macwhisper(args):
 
 
 def main():
+    """Log the call, then behave like the tool named on the command line."""
     name = pathlib.Path(sys.argv[0]).name
     args = sys.argv[1:]
     log = os.environ.get("FAKE_TOOL_LOG")
