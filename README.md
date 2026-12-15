@@ -2,20 +2,29 @@
 
 Prepare YouTube videos and entire playlists for language study in [LingQ](https://www.lingq.com/) using [yt-dlp](https://github.com/yt-dlp/yt-dlp), FFmpeg and MacWhisper on macOS.
 
-The workflow downloads audio, retrieves available YouTube captions, generates an independent MacWhisper transcript, and produces timed SRT files and plain-text backups. It is intended for learners who want to study native-language videos, podcasts and other long-form content without manually preparing each lesson.
+It downloads a video's audio, collects YouTube captions, transcribes the audio with MacWhisper, and produces timed SRT files to study from. It supports **Korean (`ko`) and Spanish (`es`)**.
 
-Currently supports **Korean (`ko`) and Spanish (`es`)**. This is an independent tool; it is not affiliated with LingQ, YouTube or MacWhisper.
+This is an independent tool; it is not affiliated with LingQ, YouTube or MacWhisper.
+
+## Quick start
+
+You need macOS and [MacWhisper](https://macwhisper.com/) Pro with its command-line tool (`mw`) and a downloaded model ([setup](#3-set-up-macwhisper)). Then, from the project folder:
+
+```bash
+brew install python yt-dlp ffmpeg deno
+./run_lingq_videos.sh --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --language es
+```
+
+Import the MP3 and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's folder in `~/Lingq_Videos`, into LingQ.
 
 ## Features
 
-- Process a complete YouTube playlist or a text file containing individual video URLs.
-- Save MP3 audio, without retaining video files as part of the download workflow.
-- Retrieve manual and automatically generated YouTube captions separately when available in the selected language.
-- Generate a third, independent transcript with MacWhisper and speaker detection, even when YouTube captions exist. Reuse cached transcription data on subsequent runs.
+- Process a YouTube playlist, or a text file of individual video URLs.
+- Get one MP3 and one SRT per episode, with matching names.
+- Choose when MacWhisper runs and which transcript is preferred.
 - Regroup short MacWhisper segments into readable timed subtitles without paraphrasing the recognized speech.
-- Prepare matching MP3/SRT pairs for bulk LingQ import in playlist mode.
-- Preserve source captions, original MacWhisper JSON, fine-grained timing, plain-text backups and processing reports.
-- Reuse existing downloads and continue processing other videos when an episode fails.
+- Keep the original captions and MacWhisper output, so reruns don't repeat finished work.
+- Continue with other videos when an episode fails.
 
 ## Requirements
 
@@ -131,9 +140,10 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--language {ko,es}`, `-l {ko,es}` | Transcript language | `ko` |
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
 | `--model MODEL_ID` | Override the MacWhisper model | Language-specific model above |
+| `--macwhisper MODE` | When to transcribe: `always`, `no_manual`, `missing_any`, `never` | `config.ini` setting, else `no_manual` |
 | `--browser NAME`, `-b NAME`, `--cookies-from-browser NAME` | Browser from which yt-dlp reads cookies | `chrome` |
 | `--no-browser-cookies` | Disable browser cookie extraction | Off |
-| `--force` | Re-run MacWhisper instead of reusing cached JSON | Off |
+| `--force` | Re-run MacWhisper instead of reusing saved JSON | Off |
 | `--help`, `-h` | Show help and exit | — |
 
 Supported browsers: `chrome`, `firefox`, `safari`, `brave`, `edge`. The browser selection and `--no-browser-cookies` options are mutually exclusive.
@@ -160,123 +170,92 @@ The script passes `--cookies-from-browser chrome` to yt-dlp by default for metad
 
 The script also passes `--ignore-config`, so options in your global yt-dlp configuration do not automatically affect it.
 
-## Output and LingQ import
+## Settings
 
-Output goes to `~/Lingq_Videos` by default. To use a different location or folder name, copy the example config file and edit its `directory` line:
+Settings are optional. To change them, copy the example file and edit the copy:
 
 ```bash
 cp config.example.ini config.ini
 ```
 
-`--output-dir` overrides the config file for a single run. After changing the folder, move your existing output there, or it will be downloaded and transcribed again.
+| Setting | Values | Default |
+| --- | --- | --- |
+| `directory` under `[output]` | Where output goes, including the folder's name | `~/Lingq_Videos` |
+| `macwhisper` under `[transcription]` | When to transcribe (below) | `no_manual` |
+| `priority` under `[import]` | Sources in order of preference: `manual`, `macwhisper`, `auto` | `manual, macwhisper, auto` |
+
+| `macwhisper` value | MacWhisper runs |
+| --- | --- |
+| `always` | On every episode |
+| `no_manual` | Only without manual YouTube captions |
+| `missing_any` | Unless both manual and automatic captions are available |
+| `never` | Not at all |
+
+The first source in `priority` that is available becomes the episode's SRT. Leave a source out to never import it. A saved MacWhisper transcript is used under any `macwhisper` value.
+
+`--output-dir` and `--macwhisper` override the file for a single run. If you change `directory`, move your existing output there, or it will be downloaded and transcribed again.
+
+## Output and LingQ import
 
 ### Playlist mode
 
-Files are organized by type rather than one folder per episode. Episode names use sanitized YouTube titles, with a video ID suffix when necessary to resolve collisions. A persistent index keeps filenames stable on reruns.
-
 ```text
-Lingq_Videos/
-└── Playlist Title__PLAYLIST_ID/
-    ├── LingQ_Bulk_Import/
-    │   ├── Episode One.mp3
-    │   ├── Episode One.srt
-    │   ├── Episode Two.mp3
-    │   └── Episode Two.srt
-    ├── MP3/
-    ├── MacWhisper_LingQ_SRT/
-    ├── MacWhisper_Original_JSON/
-    ├── MacWhisper_Original_SRT/
-    ├── YouTube_Manual_Original_SRT/
-    ├── YouTube_Manual_LingQ_SRT/
-    ├── YouTube_Auto_Original_SRT/
-    ├── YouTube_Auto_LingQ_SRT/
-    ├── Text_Backups/
-    │   ├── MacWhisper/
-    │   ├── YouTube_Manual/
-    │   └── YouTube_Auto/
-    ├── Reports/
-    │   ├── Episode One.json
-    │   ├── _playlist_config.json
-    │   ├── _episode_filenames.json
-    │   └── _playlist_report.json
-    └── playlist_episodes.txt
+Playlist Title__PLAYLIST_ID/
+├── LingQ_Bulk_Import/
+│   ├── Episode One.mp3
+│   ├── Episode One.srt
+│   ├── Episode Two.mp3
+│   └── Episode Two.srt
+├── Extras/              # original captions, MacWhisper JSON and details, per episode
+├── episodes.txt         # title and URL of every episode
+└── report.json          # summary, including failures
 ```
 
-**Use `LingQ_Bulk_Import/` for bulk import.** It contains matching MP3/SRT pairs, with identical basenames. For each successfully prepared pair, the transcript is selected in this order:
+### URL-list mode
 
-1. Usable human-created YouTube captions in the selected language.
-2. Regrouped MacWhisper subtitles if manual captions are absent or fail processing.
+```text
+Video Title__VIDEO_ID/
+├── Video Title.mp3
+├── Video Title.srt
+├── info.txt             # title and URL
+└── Extras/              # original captions, MacWhisper JSON and details
+```
 
-YouTube automatic captions are archived independently, but never selected for the bulk folder. MacWhisper is still attempted even if manual captions are available; a cached JSON transcript can be reused. If neither preferred source is usable, the script does not create an import pair for that episode. Hard links are used where possible to avoid duplicating media storage; otherwise the files are copied.
+An episode with no usable transcript gets no SRT. In playlist mode it is also left out of `LingQ_Bulk_Import/`.
 
 To import:
 
-1. Switch LingQ to the corresponding study language and select the desired course.
-2. Open the bulk file import workflow and select matching MP3/SRT files from `LingQ_Bulk_Import/` (start with one pair).
-3. Verify that audio is associated with the correct lesson, the subtitle text imports correctly, and playback is synchronized. If your LingQ interface does not pair files automatically, import the SRT and attach its matching MP3 manually.
-4. Import the remaining pairs in manageable batches. `playlist_episodes.txt` records the episode titles and original video links if you want to attach the videos as well.
+1. Switch LingQ to the study language and choose a course.
+2. Import the SRT files with their matching MP3s. Start with one pair and check that the audio and timestamps line up.
+3. Copy titles and URLs from `episodes.txt` or `info.txt` if you want them on the lessons.
 
-This tool prepares local files; it does not interact with the LingQ API or upload lessons automatically.
+This tool prepares local files; it does not upload anything to LingQ.
 
-### Individual-video mode
-
-Each video has its own folder, with a separate transcript subfolder for each language. A video with both caption sources available can produce:
-
-```text
-Lingq_Videos/
-└── Video Title__VIDEO_ID/
-    ├── audio.mp3
-    ├── youtube_url.txt
-    └── es/
-        ├── LingQ_UPLOAD_YOUTUBE_MANUAL.srt
-        ├── LingQ_BACKUP_YOUTUBE_MANUAL.txt
-        ├── YouTube_MANUAL_RAW.srt
-        ├── LingQ_UPLOAD_YOUTUBE_AUTO.srt
-        ├── LingQ_BACKUP_YOUTUBE_AUTO.txt
-        ├── YouTube_AUTO_RAW.srt
-        ├── LingQ_UPLOAD_MACWHISPER.srt
-        ├── LingQ_BACKUP_MACWHISPER.txt
-        ├── MacWhisper_RAW.json
-        ├── MacWhisper_ORIGINAL_SEGMENTS.srt
-        └── PROCESSING_REPORT.json
-```
-
-The `youtube_url.txt` file contains the video's title and original URL. Korean output uses `ko/` rather than `es/`. All three sources remain independent; absent or failed sources may not have corresponding output files.
-
-To import one video:
-
-1. Choose one `LingQ_UPLOAD_*.srt` in the selected language folder.
-2. In LingQ, import it as a subtitle file using **Import Lesson → Text Files & Ebooks**, or the equivalent file-import option in your version. Do not paste the raw SRT into a lesson text field.
-3. Attach `audio.mp3` from the parent folder. Optionally use the title and original video URL from `youtube_url.txt`.
-4. Check the lesson text, audio and timestamps. Avoid regenerating timestamps unless needed, since doing so may replace the imported timing.
-
-The `LingQ_BACKUP_*.txt` files are plain-text alternatives without subtitle timing. LingQ's interface and import behavior may change, so verify a real import before processing a large batch.
+Folders created by earlier versions of this tool are left untouched: the script stops instead of changing them.
 
 ## Transcript handling and quality checks
 
 | Source | Handling |
 | --- | --- |
-| Manual YouTube captions | Download independently when available; preserve cue boundaries for retained spoken cues. |
-| Automatic YouTube captions | Download independently; preserve for comparison, not used as the automatic bulk-import fallback. |
-| MacWhisper | Attempt transcription with speaker detection; keep original JSON and a fine-grained SRT, plus regrouped SRT/TXT for study. |
+| Manual YouTube captions | Saved as downloaded; cue boundaries are kept in the SRT. |
+| Automatic YouTube captions | Saved as downloaded; imported only according to `priority`. |
+| MacWhisper | Transcribed with speaker detection; the JSON is saved and the SRT is regrouped for study. |
 
-Caption selection prefers the requested language and then matching regional variants (for example, `es-419` or `es-MX`). It does not translate the audio. Automatic caption tracks may contain translated or inaccurate content; inspect them before use.
+Caption selection prefers the requested language and then matching regional variants (for example, `es-419` or `es-MX`). It does not translate the audio. Automatic captions may be inaccurate; `report.json` lists playlist episodes that use them.
 
-MacWhisper grouping combines adjacent segments from the same speaker, preferring sentence endings, pauses and punctuation. It targets roughly five-second cues, with ordinary upper limits of eight seconds and 90 characters for Korean or 120 for Spanish. A short sentence tail can extend the duration limit by up to 1.5 seconds. A single overly long ASR segment is retained rather than divided using invented timestamps. Small timing glitches in MacWhisper output (up to two seconds out of order, or zero-length segments) are repaired without reordering any words; larger errors fail the transcript.
+MacWhisper grouping combines adjacent segments from the same speaker, preferring sentence endings, pauses and punctuation. It targets roughly five-second cues, with ordinary upper limits of eight seconds and 90 characters for Korean or 120 for Spanish. A short sentence tail can extend the duration limit by up to 1.5 seconds. A single overly long segment is retained rather than divided using invented timestamps. Small timing glitches in MacWhisper output (up to two seconds out of order, or zero-length segments) are repaired without reordering any words; larger errors fail the transcript.
 
-The script removes subtitle markup, obvious structural speaker labels and recognized standalone non-speech markers (such as `[music]`). It does not intentionally correct grammar, paraphrase, remove repeated spoken words or rewrite recognized speech. Speaker metadata is retained in the original MacWhisper JSON; the fine-grained SRT is reconstructed from the original segments with structural cleanup, not a byte-for-byte raw MacWhisper export.
+The script removes subtitle markup, speaker labels and standalone non-speech markers (such as `[music]`). It does not correct grammar, paraphrase or remove repeated words.
 
-The built-in checks validate cue timing, SRT round-trip consistency and SRT/TXT text equivalence. Reports can flag unusually large lessons (over an estimated 6,000 space-delimited words), unexpectedly early transcript endings or late starts, and MacWhisper cues exceeding grouping limits.
-
-These checks validate output structure, **not transcription accuracy against the audio**. Speech recognition may omit or misrecognize words. Review important lessons manually.
+The built-in checks validate cue timing and that the SRT matches the transcript. Reports also flag very large lessons (over about 6,000 words), transcripts that start late or end early, and overlong cues. These checks do **not** measure transcription accuracy, so review important lessons yourself.
 
 ## Rerunning and recovering from failures
 
-- Rerun with the same input, language and destination to reuse existing nonempty MP3s, downloaded caption files and MacWhisper JSON. Metadata is still fetched from YouTube on reruns.
-- Cached MacWhisper JSON is regrouped again without repeating speech recognition. Use `--force` to re-transcribe; it does not force audio or YouTube caption downloads.
-- When changing MacWhisper models for an existing download, use `--force` to ensure the cached transcript is regenerated.
-- Playlist output is language-specific. To process the same playlist in another language, choose a different `--output-dir`. The script records and checks the existing playlist language. Individual-video mode instead uses language subfolders.
-- Episode-level errors do not stop the entire batch. The program returns a nonzero exit status when there are partial or failed episodes. Inspect `Reports/_playlist_report.json` (playlist mode) or `PROCESSING_REPORT.json` (individual videos).
+- Rerun with the same input, language and destination to reuse downloaded MP3s, captions and MacWhisper JSON. Video details are still fetched from YouTube.
+- Changing `priority` and rerunning replaces the SRT using what is already saved.
+- Use `--force` to transcribe again, for example after changing models. It does not download audio or captions again.
+- A folder holds one language. To process the same videos in another language, use a different `--output-dir`.
+- One failed episode does not stop the run. Check `report.json` in the playlist folder, or `Extras/report.json` in an episode's folder.
 
 ## Troubleshooting
 
@@ -311,7 +290,7 @@ Confirm the dependencies in the installation section, especially `mw version`. C
 
 ### Missing manual or automatic captions
 
-Not every video has captions in the requested language. Missing tracks are normal. If YouTube lists a track but the download fails, consult the episode report and rerun after resolving the underlying error. A usable MacWhisper transcript can still be selected for bulk import when manual captions are unavailable.
+Not every video has captions in the requested language. Missing tracks are normal. If YouTube lists a track but the download fails, consult the episode report and rerun after resolving the underlying error. The next source in your `priority` setting is used instead.
 
 ### Large playlists or interrupted runs
 
@@ -325,7 +304,7 @@ Run the test suite from the project directory:
 python3 -m unittest discover -s tests -v
 ```
 
-Tests cover transcript parsing and grouping, source separation, Spanish and Korean handling, preservation of repetitions, manual-caption priority and fallback, output layout, caching, forced transcription and partial failures. External tools are simulated in the workflow tests.
+Tests cover transcript parsing and grouping, settings, source priority, Spanish and Korean handling, preservation of repetitions, output layout, caching and partial failures. External tools are simulated in the workflow tests.
 
 ## Responsible use
 

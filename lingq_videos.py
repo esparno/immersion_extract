@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download YouTube audio, captions and produce LingQ-ready SRT/TXT transcripts.
+"""Download YouTube audio and captions and produce LingQ-ready MP3 and SRT pairs.
 
 Python 3 standard library only. External tools: yt-dlp, ffmpeg, MacWhisper Pro CLI (mw).
 """
@@ -10,13 +10,13 @@ import argparse
 import configparser
 import html
 import json
-import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unicodedata
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -25,6 +25,14 @@ from urllib.parse import quote
 # Optional settings file beside this script; see config.example.ini.
 CONFIG_FILENAME = "config.ini"
 DEFAULT_OUTPUT_DIR = "~/Lingq_Videos"
+# When to run MacWhisper, and which transcript becomes the episode's SRT.
+MACWHISPER_MODES = ("always", "no_manual", "missing_any", "never")
+TRANSCRIPT_SOURCES = ("manual", "macwhisper", "auto")
+DEFAULT_MACWHISPER = "no_manual"
+DEFAULT_PRIORITY = ("manual", "macwhisper", "auto")
+CONFIG_KEYS = {"output": {"directory"}, "transcription": {"macwhisper"}, "import": {"priority"}}
+BULK_FOLDER = "LingQ_Bulk_Import"
+EXTRAS_FOLDER = "Extras"
 DEFAULT_MODELS = {
     "ko": "qwen3-asr:qwen3-asr-1.7b",
     "es": "parakeet-pro:nvidia_parakeet-v3",
@@ -74,6 +82,27 @@ MIN_SEGMENT_MS = 100
 
 class WorkflowError(Exception):
     """An expected failure, reported to the user as a message."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Values from config.ini, or the defaults."""
+
+    output_dir: Path
+    macwhisper: str
+    priority: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Options:
+    """Choices that apply to every episode in a run."""
+
+    language: str
+    cookies: list[str]
+    force: bool
+    model: str
+    macwhisper: str
+    priority: tuple[str, ...]
 
 
 def utc_now() -> str:
@@ -375,7 +404,7 @@ def group_macwhisper_cues(cues: list[dict[str, Any]], language: str) -> list[dic
 
     Prefer ends of sentences, natural pauses, or commas; enforce 8s/character
     bounds when speech continues. Source text appears exactly once and in its
-    original order; original segment timings stay intact in MacWhisper_RAW.json.
+    original order; original segment timings stay intact in macwhisper.json.
     No transcription, grammar correction, or interpolation of timings occurs.
     """
     if language not in GROUPING:
@@ -496,11 +525,6 @@ def render_srt(cues: list[dict[str, Any]]) -> str:
     )
 
 
-def render_txt(cues: list[dict[str, Any]]) -> str:
-    """Format cues as plain text without timestamps."""
-    return "\n\n".join(cue["text"] for cue in cues) + "\n"
-
-
 def save_text_atomic(path: Path, content: str) -> None:
     """Write a file in one step, so an interruption can't leave it half written."""
     temp = path.with_suffix(path.suffix + ".partial")
@@ -511,16 +535,8 @@ def save_text_atomic(path: Path, content: str) -> None:
         temp.unlink(missing_ok=True)
 
 
-def transcribe(
-    mp3: Path,
-    folder: Path,
-    model: str,
-    language: str,
-    force: bool,
-    raw_name: str = "MacWhisper_RAW.json",
-) -> Path:
+def transcribe(mp3: Path, raw_file: Path, model: str, language: str, force: bool) -> Path:
     """Run MacWhisper on an MP3 and save its JSON, reusing an earlier result."""
-    raw_file = folder / raw_name
     if is_valid_file(raw_file) and not force:
         print("    MacWhisper JSON already exists; reusing (pass --force to re-transcribe)")
         return raw_file
@@ -585,18 +601,13 @@ def audio_duration_ms(path: Path) -> int | None:
 def audit(
     cues: list[dict[str, Any]],
     srt: str,
-    txt: str,
     audio_ms: int | None = None,
     auto_captions: bool = False,
 ) -> dict[str, Any]:
-    """Check that the SRT and TXT match the cues, and collect warnings to review."""
+    """Check that the SRT matches the cues, and collect warnings to review."""
     round_trip = parse_srt(srt)
     if round_trip != cues:
         raise WorkflowError("QA failed: SRT round-trip modified the transcript")
-    expected_text = " ".join(x["text"] for x in cues)
-    actual_text = " ".join(txt.split())
-    if " ".join(expected_text.split()) != actual_text:
-        raise WorkflowError("QA failed: TXT words differ from SRT words")
     last_speech = max(x["end"] for x in cues)
     estimated_words = sum(len(x["text"].split()) for x in cues)
     warnings = []
@@ -621,7 +632,6 @@ def audit(
         "audio_duration_ms": audio_ms,
         "estimated_space_delimited_words": estimated_words,
         "warnings": warnings,
-        "txt_srt_text_identical": True,
         "speaker_metadata_in_upload": False,
         "automatic_youtube_captions_used": auto_captions,
     }
@@ -632,167 +642,189 @@ def write_manifest(path: Path, data: dict[str, Any]) -> None:
     save_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
-def output_transcript(
-    lang_folder: Path, origin: str, cues: list[dict[str, Any]], audio_ms: int | None
+def read_saved_json(path: Path) -> dict[str, Any]:
+    """Read a JSON file from an earlier run, or return nothing if there isn't one."""
+    if not path.is_file():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict):
+            raise ValueError("expected an object")
+    except (ValueError, OSError) as exc:
+        raise WorkflowError(f"Cannot read {path}: {exc}") from exc
+    return value
+
+
+def check_language(saved: dict[str, Any], language: str, folder: Path) -> None:
+    """Stop before mixing two languages in one folder."""
+    previous = saved.get("language")
+    if previous and previous != language:
+        raise WorkflowError(
+            f"{folder} already contains {previous} transcripts; "
+            f"choose a different --output-dir for {language}"
+        )
+
+
+def check_layout(folder: Path, old_names: tuple[str, ...]) -> None:
+    """Refuse to touch a folder made by the previous layout."""
+    if any((folder / name).exists() for name in old_names):
+        raise WorkflowError(
+            f"{folder} uses the old layout, so nothing was changed. "
+            "Use a different --output-dir to download it again."
+        )
+
+
+def wants_macwhisper(mode: str, captions: set[str]) -> bool:
+    """Decide whether to transcribe, given which caption types are usable."""
+    if mode == "no_manual":
+        return "manual" not in captions
+    if mode == "missing_any":
+        return not {"manual", "auto"} <= captions
+    return mode == "always"
+
+
+def process_episode(
+    url: str,
+    info: dict[str, Any],
+    stem: str,
+    deliver_dir: Path,
+    extras_dir: Path,
+    options: Options,
+    *,
+    pairs_only: bool,
 ) -> dict[str, Any]:
-    """Create source-labeled upload and backup files from ONE transcript source."""
-    if origin not in ("YOUTUBE_MANUAL", "YOUTUBE_AUTO", "MACWHISPER"):
-        raise WorkflowError(f"Unexpected transcript source: {origin}")
-    srt_file = lang_folder / f"LingQ_UPLOAD_{origin}.srt"
-    txt_file = lang_folder / f"LingQ_BACKUP_{origin}.txt"
-    srt_text, txt_text = render_srt(cues), render_txt(cues)
-    qa = audit(cues, srt_text, txt_text, audio_ms, auto_captions=(origin == "YOUTUBE_AUTO"))
-    for warning in qa["warnings"]:
-        print(f"    CHECK [{origin}]: {warning}")
-    save_text_atomic(srt_file, srt_text)
-    save_text_atomic(txt_file, txt_text)
-    print(f"    READY [{origin}]: {srt_file}", flush=True)
-    return {"upload": srt_file.name, "backup": txt_file.name, "qa": qa}
+    """Produce one episode's MP3 and SRT, keeping the source material in extras_dir.
 
-
-def process(
-    url: str, base_dir: Path, lang: str, cookies: list[str], force: bool, model_override: str | None
-) -> Path:
-    """Download and transcribe one video into its own folder (URL-list mode)."""
-    print(f"\nChecking: {url}", flush=True)
-    info = get_info(url, cookies)
-    video_id = str(info["id"])
-    # Stable ID avoids collisions between videos with identical titles.
-    existing = [f for f in base_dir.glob(f"*__{slug(video_id)}") if f.is_dir()]
-    video_folder = (
-        existing[0]
-        if existing
-        else (base_dir / f"{slug(str(info.get('title') or 'Untitled'))}__{slug(video_id)}")
-    )
-    lang_folder = video_folder / lang
-    lang_folder.mkdir(parents=True, exist_ok=True)
-    # Keep both the display title and canonical link together for LingQ imports.
-    # Refresh this file on every run, including when the assets are already cached.
-    video_title = " ".join(str(info.get("title") or "Untitled Video").split())
-    video_url = str(info.get("webpage_url") or url)
-    save_text_atomic(video_folder / "youtube_url.txt", f"Title: {video_title}\nURL: {video_url}\n")
-    # Both caption sources are optional, but MacWhisper always runs for either language.
-    manual_language = select_subtitle(info, lang, "manual")
-    auto_language = select_subtitle(info, lang, "auto")
-    chosen_model = model_override or DEFAULT_MODELS[lang]
-    manifest_file = lang_folder / "PROCESSING_REPORT.json"
-    youtube_sources = [
-        ("YOUTUBE_MANUAL", "manual", manual_language),
-        ("YOUTUBE_AUTO", "auto", auto_language),
-    ]
-    requested = [origin for origin, _, code in youtube_sources if code] + ["MACWHISPER"]
-    manifest: dict[str, Any] = {
-        "video_title": info.get("title"),
-        "video_id": video_id,
-        "url": info.get("webpage_url") or url,
-        "language": lang,
-        "requested_sources": requested,
-        "source_subtitle_languages": {"manual": manual_language, "auto": auto_language},
-        "model": chosen_model,
-        "speaker_detection": True,
+    With pairs_only, the MP3 is placed in deliver_dir only when it has an SRT.
+    """
+    deliver_dir.mkdir(parents=True, exist_ok=True)
+    extras_dir.mkdir(parents=True, exist_ok=True)
+    report_file = extras_dir / "report.json"
+    report: dict[str, Any] = {
+        "video_id": str(info["id"]),
+        "title": " ".join(str(info.get("title") or "Untitled Video").split()),
+        "url": url,
+        "filename_stem": stem,
+        "language": options.language,
+        "model": options.model,
+        "macwhisper_setting": options.macwhisper,
+        "priority": list(options.priority),
         "sources": {},
         "status": "processing",
         "updated_utc": utc_now(),
     }
-    write_manifest(manifest_file, manifest)
+    write_manifest(report_file, report)
     try:
-        mp3 = download_mp3(url, video_folder, cookies)
-        duration_ms = audio_duration_ms(mp3)
+        delivered_mp3 = deliver_dir / f"{stem}.mp3"
+        audio_dir = extras_dir if pairs_only else deliver_dir
+        mp3 = (
+            delivered_mp3
+            if is_valid_file(delivered_mp3)
+            else download_mp3(url, audio_dir, options.cookies, f"{stem}.mp3")
+        )
+        duration = audio_duration_ms(mp3)
+        transcripts: dict[str, str] = {}
         failures: list[str] = []
 
-        # Distinct caption versions are saved independently, even when both exist.
-        for origin, kind, language_code in youtube_sources:
-            if not language_code:
+        def add_transcript(source: str, cues: list[dict[str, Any]]) -> dict[str, Any]:
+            """Check one source's cues and remember its SRT text."""
+            srt = render_srt(cues)
+            qa = audit(cues, srt, duration, auto_captions=(source == "auto"))
+            transcripts[source] = srt
+            report["sources"][source] = {"status": "complete", "qa": qa}
+            return qa
+
+        def record_failure(source: str, exc: Exception) -> None:
+            """Note a failed source without stopping the others."""
+            report["sources"][source] = {"status": "failed", "error": str(exc)}
+            failures.append(f"{source}: {exc}")
+            print(f"    FAILED [{source}]: {exc}", file=sys.stderr, flush=True)
+
+        for kind in ("manual", "auto"):
+            code = select_subtitle(info, options.language, kind)
+            saved = extras_dir / f"{kind}.srt"
+            if code is None and not is_valid_file(saved):
+                report["sources"][kind] = {"status": "not_available"}
                 continue
             try:
-                subs = download_youtube_subtitles(url, language_code, lang_folder, cookies, kind)
-                cues = parse_srt(subs.read_text(encoding="utf-8-sig"))
-                result = output_transcript(lang_folder, origin, cues, duration_ms)
-                manifest["sources"][origin] = {
-                    "status": "complete",
-                    "caption_type": kind,
-                    "subtitle_language": language_code,
-                    "raw_subtitles": subs.name,
-                    **result,
-                }
+                if code is not None:
+                    download_youtube_subtitles(
+                        url, code, extras_dir, options.cookies, kind, saved.name
+                    )
+                add_transcript(kind, parse_srt(saved.read_text(encoding="utf-8-sig")))
             except Exception as exc:
-                manifest["sources"][origin] = {"status": "failed", "error": str(exc)}
-                failures.append(f"{origin}: {exc}")
-                print(f"    FAILED [{origin}]: {exc}", file=sys.stderr, flush=True)
+                record_failure(kind, exc)
 
-        # Always run exactly one ASR pass per video/language, regardless of subtitles.
-        try:
-            raw_file = transcribe(mp3, lang_folder, chosen_model, lang, force)
-            original_cues = parse_macwhisper_json(
-                json.loads(raw_file.read_text(encoding="utf-8-sig"))
-            )
-            cues = group_macwhisper_cues(original_cues, lang)
-            # Preserve the original fine-grained timing in a separate SRT for
-            # inspection; the main LingQ upload uses the readable grouped form.
-            raw_timing = lang_folder / "MacWhisper_ORIGINAL_SEGMENTS.srt"
-            save_text_atomic(
-                raw_timing,
-                render_srt(original_cues),
-            )
-            result = output_transcript(lang_folder, "MACWHISPER", cues, duration_ms)
-            overlong = count_overlong_cues(cues, lang)
-            if overlong:
-                note = (
-                    f"{overlong} grouped subtitles exceeded grouping safety limits; "
-                    "their text/timing was preserved rather than inventing word timestamps"
+        raw_json = extras_dir / "macwhisper.json"
+        run_macwhisper = wants_macwhisper(options.macwhisper, set(transcripts))
+        # A saved transcript is always used; the setting only controls new ones.
+        if run_macwhisper or is_valid_file(raw_json):
+            try:
+                if run_macwhisper:
+                    transcribe(mp3, raw_json, options.model, options.language, options.force)
+                original = parse_macwhisper_json(
+                    json.loads(raw_json.read_text(encoding="utf-8-sig"))
                 )
-                result["qa"]["warnings"].append(note)
-                print(f"    CHECK [MACWHISPER]: {note}")
-            manifest["sources"]["MACWHISPER"] = {
-                "status": "complete",
-                "raw_json": raw_file.name,
-                "original_segment_srt": raw_timing.name,
-                "original_segment_count": len(original_cues),
-                "grouped_cue_count": len(cues),
-                "grouping_rules": GROUPING[lang],
-                **result,
-            }
-        except Exception as exc:
-            manifest["sources"]["MACWHISPER"] = {"status": "failed", "error": str(exc)}
-            failures.append(f"MACWHISPER: {exc}")
-            print(f"    FAILED [MACWHISPER]: {exc}", file=sys.stderr, flush=True)
-
-        if failures:
-            manifest["status"] = "partial" if len(failures) < len(requested) else "failed"
-            manifest["errors"] = failures
+                grouped = group_macwhisper_cues(original, options.language)
+                qa = add_transcript("macwhisper", grouped)
+                overlong = count_overlong_cues(grouped, options.language)
+                if overlong:
+                    qa["warnings"].append(
+                        f"{overlong} SRT cues exceed grouping limits; "
+                        "timestamps and words were preserved"
+                    )
+            except Exception as exc:
+                record_failure("macwhisper", exc)
         else:
-            manifest["status"] = "complete"
-        manifest["updated_utc"] = utc_now()
-        write_manifest(manifest_file, manifest)
+            report["sources"]["macwhisper"] = {"status": "skipped"}
+
+        chosen = next((source for source in options.priority if source in transcripts), None)
+        srt_file = deliver_dir / f"{stem}.srt"
+        if chosen:
+            if mp3 != delivered_mp3:
+                mp3.replace(delivered_mp3)
+            save_text_atomic(srt_file, transcripts[chosen])
+            report["import_source"] = chosen
+            print(f"    READY [{chosen}]: {srt_file}", flush=True)
+            for warning in report["sources"][chosen]["qa"]["warnings"]:
+                print(f"    CHECK [{chosen}]: {warning}")
+        else:
+            # Don't leave an outdated or unpaired file looking ready to import.
+            srt_file.unlink(missing_ok=True)
+            if pairs_only and mp3 == delivered_mp3:
+                mp3.replace(extras_dir / mp3.name)
+            failures.append(f"no transcript available from: {', '.join(options.priority)}")
+
+        report["status"] = "failed" if not chosen else "partial" if failures else "complete"
         if failures:
-            raise WorkflowError("; ".join(failures))
-        print(f"  DONE: {lang_folder}", flush=True)
-        return lang_folder
+            report["errors"] = failures
     except Exception as exc:
-        if manifest["status"] == "processing":
-            manifest.update(status="failed", error=str(exc), updated_utc=utc_now())
-            write_manifest(manifest_file, manifest)
-        raise
+        report["status"] = "failed"
+        report["errors"] = [str(exc)]
+    report["updated_utc"] = utc_now()
+    write_manifest(report_file, report)
+    return report
 
 
-# Playlist mode keeps ONE directory per media TYPE, not one per episode.
-# Only LingQ_Bulk_Import contains both MP3 and SRT; everything else is a
-# source/QA archive with descriptive type-specific folders.
-PLAYLIST_FOLDERS = {
-    "audio": "MP3",
-    "import": "LingQ_Bulk_Import",
-    "mw_upload": "MacWhisper_LingQ_SRT",
-    "mw_json": "MacWhisper_Original_JSON",
-    "mw_original": "MacWhisper_Original_SRT",
-    "yt_manual_raw": "YouTube_Manual_Original_SRT",
-    "yt_auto_raw": "YouTube_Auto_Original_SRT",
-    "yt_manual_upload": "YouTube_Manual_LingQ_SRT",
-    "yt_auto_upload": "YouTube_Auto_LingQ_SRT",
-    "txt_mw": "Text_Backups/MacWhisper",
-    "txt_manual": "Text_Backups/YouTube_Manual",
-    "txt_auto": "Text_Backups/YouTube_Auto",
-    "reports": "Reports",
-}
+def process(url: str, base_dir: Path, options: Options) -> dict[str, Any]:
+    """Process one video into its own folder (URL-list mode)."""
+    print(f"\nChecking: {url}", flush=True)
+    info = get_info(url, options.cookies)
+    video_id = slug(str(info["id"]))
+    title = " ".join(str(info.get("title") or "Untitled Video").split())
+    # The ID suffix finds the same folder again even if the video is renamed.
+    existing = sorted(f for f in base_dir.glob(f"*__{video_id}") if f.is_dir())
+    folder = existing[0] if existing else base_dir / f"{slug(title)}__{video_id}"
+    check_layout(folder, ("audio.mp3", "youtube_url.txt", "ko", "es"))
+    saved = read_saved_json(folder / EXTRAS_FOLDER / "report.json")
+    check_language(saved, options.language, folder)
+    stem = slug(str(saved.get("filename_stem") or title))
+    folder.mkdir(parents=True, exist_ok=True)
+    video_url = str(info.get("webpage_url") or url)
+    save_text_atomic(folder / "info.txt", f"Title: {title}\nURL: {video_url}\n")
+    return process_episode(
+        video_url, info, stem, folder, folder / EXTRAS_FOLDER, options, pairs_only=False
+    )
 
 
 def get_playlist_info(url: str, cookies: list[str]) -> tuple[dict[str, Any], list[dict[str, str]]]:
@@ -877,311 +909,127 @@ def choose_episode_stem(video_id: str, title: str, names: dict[str, str]) -> str
     return desired
 
 
-def copy_for_import(source: Path, destination: Path) -> None:
-    """Hard-link audio if possible (no disk duplication), otherwise copy.
-
-    Replace the old destination atomically so forced re-transcription also
-    refreshes LingQ_Bulk_Import. Do not use symlinks (some uploaders reject them).
-    """
-    if not is_valid_file(source):
-        raise WorkflowError(f"Cannot prepare LingQ import: source missing: {source}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_name(destination.name + ".partial")
-    temporary.unlink(missing_ok=True)
-    try:
-        try:
-            os.link(source, temporary)
-        except OSError:
-            shutil.copy2(source, temporary)
-        temporary.replace(destination)
-    finally:
-        temporary.unlink(missing_ok=True)
+def write_episode_list(folder: Path, entries: list[dict[str, str]]) -> None:
+    """Write every episode's title and link, in playlist order."""
+    blocks = [f"Title: {episode['title']}\nURL: {episode['url']}" for episode in entries]
+    save_text_atomic(folder / "episodes.txt", "\n\n".join(blocks) + "\n")
 
 
-def write_playlist_urls(folder: Path, title: str, entries: list[dict[str, str]]) -> None:
-    """Write the list of episode titles and links for a playlist."""
-    lines = [f"Playlist: {title}", "", "Episode title | YouTube URL", ""]
-    for index, episode in enumerate(entries, 1):
-        lines.append(f"{index:03}. {episode['title']} | {episode['url']}")
-    save_text_atomic(folder / "playlist_episodes.txt", "\n".join(lines) + "\n")
-
-
-def create_playlist_folders(folder: Path) -> dict[str, Path]:
-    """Create the per-type playlist folders and return their paths."""
-    paths = {key: folder / part for key, part in PLAYLIST_FOLDERS.items()}
-    for path in paths.values():
-        path.mkdir(parents=True, exist_ok=True)
-    return paths
-
-
-def process_playlist_episode(
-    entry: dict[str, str],
-    info: dict[str, Any],
-    stem: str,
-    paths: dict[str, Path],
-    lang: str,
-    cookies: list[str],
-    force: bool,
-    model_override: str | None,
-) -> dict[str, Any]:
-    """Process one playlist episode into shared TYPE directories.
-
-    Human-created captions are the default LingQ import transcript. Fall back
-    to MacWhisper if usable human captions are unavailable or fail processing.
-    All available sources are still generated/archived independently.
-    """
-    video_id, url = entry["id"], entry["url"]
-    title = " ".join(str(info.get("title") or entry["title"]).split())
-    model = model_override or DEFAULT_MODELS[lang]
-    manual_code = select_subtitle(info, lang, "manual")
-    auto_code = select_subtitle(info, lang, "auto")
-    manifest_path = paths["reports"] / f"{stem}.json"
-    manifest: dict[str, Any] = {
-        "video_id": video_id,
-        "episode_title": title,
-        "filename_stem": stem,
-        "url": url,
-        "language": lang,
-        "model": model,
-        "speaker_detection": True,
-        "source_subtitle_languages": {"manual": manual_code, "auto": auto_code},
-        "sources": {},
-        "status": "processing",
-        "updated_utc": utc_now(),
-    }
-    write_manifest(manifest_path, manifest)
-    failures = []
-    try:
-        mp3 = download_mp3(url, paths["audio"], cookies, f"{stem}.mp3")
-        duration = audio_duration_ms(mp3)
-        for kind, code in (("manual", manual_code), ("auto", auto_code)):
-            if code is None:
-                manifest["sources"][f"YOUTUBE_{kind.upper()}"] = {"status": "not_available"}
-                continue
-            raw_key = "yt_manual_raw" if kind == "manual" else "yt_auto_raw"
-            clean_key = "yt_manual_upload" if kind == "manual" else "yt_auto_upload"
-            txt_key = "txt_manual" if kind == "manual" else "txt_auto"
-            origin = f"YOUTUBE_{kind.upper()}"
-            try:
-                raw = download_youtube_subtitles(
-                    url, code, paths[raw_key], cookies, kind, f"{stem}.srt"
-                )
-                cues = parse_srt(raw.read_text(encoding="utf-8-sig"))
-                srt_text, txt_text = render_srt(cues), render_txt(cues)
-                qa = audit(cues, srt_text, txt_text, duration, auto_captions=(kind == "auto"))
-                save_text_atomic(paths[clean_key] / f"{stem}.srt", srt_text)
-                save_text_atomic(paths[txt_key] / f"{stem}.txt", txt_text)
-                manifest["sources"][origin] = {
-                    "status": "complete",
-                    "subtitle_language": code,
-                    "qa": qa,
-                }
-            except Exception as exc:
-                failures.append(f"{origin}: {exc}")
-                manifest["sources"][origin] = {"status": "failed", "error": str(exc)}
-                print(f"    FAILED [{origin}]: {exc}", file=sys.stderr)
-        try:
-            raw_json = transcribe(mp3, paths["mw_json"], model, lang, force, f"{stem}.json")
-            original = parse_macwhisper_json(json.loads(raw_json.read_text(encoding="utf-8-sig")))
-            grouped = group_macwhisper_cues(original, lang)
-            original_srt = render_srt(original)
-            upload_srt, upload_txt = render_srt(grouped), render_txt(grouped)
-            qa = audit(grouped, upload_srt, upload_txt, duration)
-            overlong = count_overlong_cues(grouped, lang)
-            if overlong:
-                qa["warnings"].append(
-                    f"{overlong} SRT cues exceed grouping limits; "
-                    "timestamps and words were preserved"
-                )
-            save_text_atomic(paths["mw_original"] / f"{stem}.srt", original_srt)
-            save_text_atomic(paths["mw_upload"] / f"{stem}.srt", upload_srt)
-            save_text_atomic(paths["txt_mw"] / f"{stem}.txt", upload_txt)
-            manifest["sources"]["MACWHISPER"] = {
-                "status": "complete",
-                "original_segments": len(original),
-                "grouped_cues": len(grouped),
-                "qa": qa,
-            }
-            for warning in qa["warnings"]:
-                print(f"    CHECK [MACWHISPER]: {warning}")
-        except Exception as exc:
-            failures.append(f"MACWHISPER: {exc}")
-            manifest["sources"]["MACWHISPER"] = {"status": "failed", "error": str(exc)}
-            print(f"    FAILED [MACWHISPER]: {exc}", file=sys.stderr)
-        # Select the LingQ bulk upload transcript only after ALL independent
-        # source-processing attempts. Never use automatically generated YouTube
-        # captions as the fallback; MacWhisper is the requested backup.
-        preferred = (
-            ("YOUTUBE_MANUAL", paths["yt_manual_upload"] / f"{stem}.srt"),
-            ("MACWHISPER", paths["mw_upload"] / f"{stem}.srt"),
-        )
-        selected = next(
-            (
-                (source, source_path)
-                for source, source_path in preferred
-                if manifest["sources"].get(source, {}).get("status") == "complete"
-                and is_valid_file(source_path)
-            ),
-            None,
-        )
-        bulk_mp3 = paths["import"] / f"{stem}.mp3"
-        bulk_srt = paths["import"] / f"{stem}.srt"
-        if selected:
-            selected_source, subtitle_path = selected
-            try:
-                # This is the ONLY directory containing both MP3 and SRT files.
-                copy_for_import(mp3, bulk_mp3)
-                copy_for_import(subtitle_path, bulk_srt)
-                manifest["import_source"] = selected_source
-                manifest["import_audio"] = f"LingQ_Bulk_Import/{stem}.mp3"
-                manifest["import_subtitles"] = f"LingQ_Bulk_Import/{stem}.srt"
-                print(f"    LingQ bulk subtitles: {selected_source}")
-            except Exception as exc:
-                bulk_mp3.unlink(missing_ok=True)
-                bulk_srt.unlink(missing_ok=True)
-                failures.append(f"LingQ import pair: {exc}")
-        else:
-            # Remove any previous pair from an earlier run rather than leaving
-            # misleading stale import-ready files when both sources fail.
-            bulk_mp3.unlink(missing_ok=True)
-            bulk_srt.unlink(missing_ok=True)
-            failures.append("LingQ import pair: no usable manual or MacWhisper subtitles")
-
-        if failures:
-            manifest["errors"] = failures
-        manifest["status"] = (
-            ("partial" if failures else "complete") if manifest.get("import_source") else "failed"
-        )
-    except Exception as exc:
-        manifest["status"] = "failed"
-        manifest["errors"] = [str(exc)]
-    manifest["updated_utc"] = utc_now()
-    write_manifest(manifest_path, manifest)
-    return manifest
-
-
-def process_playlist(
-    playlist_url: str,
-    base_dir: Path,
-    lang: str,
-    cookies: list[str],
-    force: bool,
-    model_override: str | None,
-) -> int:
+def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int:
     """Process every video in a playlist and write a summary report.
 
     Returns the exit status: 0 if all episodes completed, otherwise 1.
     """
-    info, episodes = get_playlist_info(playlist_url, cookies)
+    info, episodes = get_playlist_info(playlist_url, options.cookies)
     playlist_id = slug(str(info.get("id") or "playlist"))
     title = " ".join(str(info.get("title") or "YouTube Playlist").split())
     # Reuse an existing playlist folder by ID even if YouTube renamed the playlist.
     # The ID suffix prevents collisions between identically named playlists.
     existing = sorted(p for p in base_dir.glob(f"*__{playlist_id}") if p.is_dir())
     folder = existing[0] if existing else base_dir / f"{slug(title)}__{playlist_id}"
-    # Existing output is language-specific: never accidentally reuse the raw
-    # MacWhisper JSON generated for a different language (same filename stems).
-    prior_report = folder / PLAYLIST_FOLDERS["reports"] / "_playlist_report.json"
-    config_file = folder / PLAYLIST_FOLDERS["reports"] / "_playlist_config.json"
-    for previous_file in (config_file, prior_report):
-        if previous_file.is_file():
-            try:
-                previous_language = json.loads(previous_file.read_text(encoding="utf-8")).get(
-                    "language"
-                )
-            except (json.JSONDecodeError, OSError) as exc:
-                raise WorkflowError(
-                    f"Cannot read existing playlist metadata {previous_file}: {exc}"
-                ) from exc
-            if previous_language and previous_language != lang:
-                raise WorkflowError(
-                    f"This playlist folder already contains {previous_language} transcripts; "
-                    f"choose a different --output-dir for {lang} to avoid overwriting them"
-                )
-    paths = create_playlist_folders(folder)
-    # Written *before* processing: protects against cross-language reuse even
-    # if the program is interrupted halfway through the first playlist run.
-    write_manifest(config_file, {"language": lang, "playlist_id": playlist_id})
-    names_file = paths["reports"] / "_episode_filenames.json"
+    check_layout(folder, ("Reports", "MP3"))
+    extras = folder / EXTRAS_FOLDER
+    bulk = folder / BULK_FOLDER
+    state_file = extras / "playlist.json"
+    check_language(read_saved_json(state_file), options.language, folder)
+    extras.mkdir(parents=True, exist_ok=True)
+    bulk.mkdir(exist_ok=True)
+    # Written before processing, so an interrupted run still records its language.
+    write_manifest(state_file, {"language": options.language, "playlist_id": playlist_id})
+    names_file = extras / "filenames.json"
     names = load_episode_names(names_file)
-    write_playlist_urls(folder, title, episodes)
+    write_episode_list(folder, episodes)
     print(f"Playlist: {title} | {len(episodes)} videos | {folder}", flush=True)
     successes = 0
     failures = []
+    used_auto = []
     for index, episode in enumerate(episodes, 1):
         print(f"[{index}/{len(episodes)}] {episode['title']}", flush=True)
         try:
-            video_info = get_info(episode["url"], cookies)
+            video_info = get_info(episode["url"], options.cookies)
             # Favor the exact full video title over possible flat-list placeholders.
             episode["title"] = " ".join(str(video_info.get("title") or episode["title"]).split())
             stem = choose_episode_stem(episode["id"], episode["title"], names)
             write_manifest(names_file, names)  # persist after every completed title lookup
-            result = process_playlist_episode(
-                episode, video_info, stem, paths, lang, cookies, force, model_override
+            result = process_episode(
+                episode["url"], video_info, stem, bulk, extras / stem, options, pairs_only=True
             )
-            if result["status"] == "complete":
-                successes += 1
-            else:
-                failures.append(
-                    {
-                        "id": episode["id"],
-                        "title": episode["title"],
-                        "status": result["status"],
-                        "errors": result.get("errors", []),
-                    }
-                )
         except Exception as exc:
+            result = {"status": "failed", "errors": [str(exc)]}
+            print(f"    FAILED: {exc}", file=sys.stderr)
+        if result["status"] == "complete":
+            successes += 1
+        else:
             failures.append(
                 {
                     "id": episode["id"],
                     "title": episode["title"],
-                    "status": "failed",
-                    "errors": [str(exc)],
+                    "status": result["status"],
+                    "errors": result.get("errors", []),
                 }
             )
-            print(f"    FAILED: {exc}", file=sys.stderr)
+        if result.get("import_source") == "auto":
+            used_auto.append(episode["title"])
         # Keep URL/title index up to date even if a later episode fails.
-        write_playlist_urls(folder, title, episodes)
-    report = {
-        "playlist_title": title,
-        "playlist_id": playlist_id,
-        "playlist_url": playlist_url,
-        "language": lang,
-        "total": len(episodes),
-        "complete": successes,
-        "partial_or_failed": len(failures),
-        "failures": failures,
-        "lingq_bulk_folder": str(paths["import"]),
-        "updated_utc": utc_now(),
-    }
-    write_manifest(paths["reports"] / "_playlist_report.json", report)
-    bulk_pairs = len(list(paths["import"].glob("*.srt")))
+        write_episode_list(folder, episodes)
+    write_manifest(
+        folder / "report.json",
+        {
+            "playlist_title": title,
+            "playlist_id": playlist_id,
+            "playlist_url": playlist_url,
+            "language": options.language,
+            "total": len(episodes),
+            "complete": successes,
+            "partial_or_failed": len(failures),
+            "failures": failures,
+            "used_automatic_captions": used_auto,
+            "updated_utc": utc_now(),
+        },
+    )
+    pairs = len(list(bulk.glob("*.srt")))
     print(
         f"\nPlaylist finished: {successes} fully complete; {len(failures)} partial/failed."
-        f"\nLingQ-ready MP3/SRT pairs in {paths['import']} ({bulk_pairs} SRTs)"
+        f"\nMP3/SRT pairs ready to import: {pairs}, in {bulk}"
     )
-    if failures:
-        for error in failures:
-            print(f"  {error['title']}: {'; '.join(error['errors'])}", file=sys.stderr)
+    if used_auto:
+        print(f"Episodes using automatic captions (see report.json): {len(used_auto)}")
+    for failure in failures:
+        print(f"  {failure['title']}: {'; '.join(failure['errors'])}", file=sys.stderr)
     return 1 if failures else 0
 
 
-def load_output_dir(config_file: Path) -> Path:
-    """Return the output folder set in the config file, or the default without one.
+def load_settings(config_file: Path) -> Settings:
+    """Read the config file, using defaults for anything it doesn't set.
 
-    A relative path is measured from the folder that holds the config file.
+    A relative output directory is measured from the config file's folder.
     """
-    if not config_file.is_file():
-        return Path(DEFAULT_OUTPUT_DIR)
     config = configparser.ConfigParser(interpolation=None)
+    values: dict[str, str] = {}
     try:
-        config.read_string(config_file.read_text(encoding="utf-8-sig"))
-        value = config.get("output", "directory").strip().strip("\"'")
-    except (configparser.Error, UnicodeError, OSError) as exc:
+        if config_file.is_file():
+            config.read_string(config_file.read_text(encoding="utf-8-sig"))
+        for section in config.sections():
+            for key, value in config.items(section):
+                if key not in CONFIG_KEYS.get(section, ()):
+                    raise ValueError(f"unknown setting '{key}' under [{section}]")
+                values[key] = value.strip().strip("\"'")
+                if not values[key]:
+                    raise ValueError(f"'{key}' is empty")
+        macwhisper = values.get("macwhisper", DEFAULT_MACWHISPER).lower()
+        if macwhisper not in MACWHISPER_MODES:
+            raise ValueError(f"macwhisper must be one of: {', '.join(MACWHISPER_MODES)}")
+        priority = DEFAULT_PRIORITY
+        if "priority" in values:
+            names = [name.strip().lower() for name in values["priority"].split(",")]
+            priority = tuple(name for name in names if name)
+            unknown = set(priority) - set(TRANSCRIPT_SOURCES)
+            if not priority or unknown or len(set(priority)) != len(priority):
+                raise ValueError(f"priority must list some of: {', '.join(TRANSCRIPT_SOURCES)}")
+    except (configparser.Error, ValueError, OSError) as exc:
         raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc
-    if not value:
-        raise WorkflowError(f"Set 'directory' under [output] in {config_file}")
-    return config_file.parent / Path(value).expanduser()
+    directory = Path(values.get("directory", DEFAULT_OUTPUT_DIR)).expanduser()
+    return Settings(config_file.parent / directory, macwhisper, priority)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1200,7 +1048,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--playlist",
         "--pl",
         metavar="YOUTUBE_PLAYLIST_URL",
-        help="Process an entire playlist, organized by file type",
+        help="Process an entire playlist into one bulk import folder",
     )
     parser.add_argument(
         "--language",
@@ -1215,6 +1063,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Destination (default: {CONFIG_FILENAME} setting, else {DEFAULT_OUTPUT_DIR})",
     )
     parser.add_argument("--model", help="Override the MacWhisper model ID for this run")
+    parser.add_argument(
+        "--macwhisper",
+        choices=MACWHISPER_MODES,
+        help=f"When to transcribe (default: {CONFIG_FILENAME} setting, else {DEFAULT_MACWHISPER})",
+    )
     auth = parser.add_mutually_exclusive_group()
     auth.add_argument(
         "-b",
@@ -1231,7 +1084,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Do not pass browser cookies (for public videos that work without login)",
     )
     parser.add_argument(
-        "--force", action="store_true", help="Re-run MacWhisper, even if raw JSON exists"
+        "--force", action="store_true", help="Re-run MacWhisper even if a saved transcript exists"
     )
     return parser
 
@@ -1254,21 +1107,16 @@ def read_url_file(path: Path) -> list[str]:
     return urls
 
 
-def process_url_list(
-    urls: list[str],
-    base_dir: Path,
-    lang: str,
-    cookies: list[str],
-    force: bool,
-    model_override: str | None,
-) -> int:
+def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     """Process each video, continuing past failures. Return the exit status."""
     successes = 0
     failures = []
     for i, url in enumerate(urls, 1):
         print(f"[{i}/{len(urls)}]", flush=True)
         try:
-            process(url, base_dir, lang, cookies, force, model_override)
+            result = process(url, base_dir, options)
+            if result["status"] != "complete":
+                raise WorkflowError("; ".join(result["errors"]))
             successes += 1
         except Exception as exc:
             failures.append((url, str(exc)))
@@ -1277,40 +1125,39 @@ def process_url_list(
     for url, reason in failures:
         print(f"  {url}: {reason}", file=sys.stderr)
     if successes:
-        print(
-            "Upload one LingQ_UPLOAD_*.srt in each language folder; "
-            "attach audio.mp3 and the YouTube URL."
-        )
+        print("Each video folder has a matching MP3 and SRT to import into LingQ.")
     return 1 if failures else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command line: a single playlist or a file of video URLs."""
     args = build_parser().parse_args(argv)
-    cookies = [] if args.no_browser_cookies else ["--cookies-from-browser", args.browser]
+    script_dir = Path(__file__).resolve().parent
     try:
         ensure_tools()
         if args.playlist and args.urls is not None:
             raise WorkflowError("Use either a URL-list file or --playlist/--pl, not both")
-        # Read the URL list first so a bad file fails before anything is created.
-        urls = []
-        if not args.playlist:
-            urls = read_url_file(args.urls or Path(__file__).resolve().parent / "youtube_urls.txt")
-        output_dir = args.output_dir or load_output_dir(
-            Path(__file__).resolve().parent / CONFIG_FILENAME
+        # Read the inputs first so a bad file fails before anything is created.
+        urls = [] if args.playlist else read_url_file(args.urls or script_dir / "youtube_urls.txt")
+        settings = load_settings(script_dir / CONFIG_FILENAME)
+        options = Options(
+            language=args.language,
+            cookies=[] if args.no_browser_cookies else ["--cookies-from-browser", args.browser],
+            force=args.force,
+            model=args.model or DEFAULT_MODELS[args.language],
+            macwhisper=args.macwhisper or settings.macwhisper,
+            priority=settings.priority,
         )
-        base_dir = output_dir.expanduser().resolve()
+        base_dir = (args.output_dir or settings.output_dir).expanduser().resolve()
         base_dir.mkdir(parents=True, exist_ok=True)
         if args.playlist:
-            return process_playlist(
-                args.playlist, base_dir, args.language, cookies, args.force, args.model
-            )
+            return process_playlist(args.playlist, base_dir, options)
         auth = "disabled" if args.no_browser_cookies else f"browser: {args.browser}"
         print(
             f"Found {len(urls)} URLs | language={args.language} | "
             f"folder={base_dir} | cookies={auth}"
         )
-        return process_url_list(urls, base_dir, args.language, cookies, args.force, args.model)
+        return process_url_list(urls, base_dir, options)
     except WorkflowError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

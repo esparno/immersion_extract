@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,12 @@ class FakeToolsTestCase(unittest.TestCase):
         self.out = self.root / "Lingq_Videos"
         self.log = self.root / "tools.log"
 
+        # A private copy of the script, so a real config.ini can't affect tests.
+        self.script_dir = self.root / "script"
+        self.script_dir.mkdir()
+        self.script = self.script_dir / "lingq_videos.py"
+        shutil.copyfile(SCRIPT, self.script)
+
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
         stub = bin_dir / "stub"
@@ -39,11 +46,11 @@ class FakeToolsTestCase(unittest.TestCase):
         self.env["PATH"] = str(bin_dir) + os.pathsep + self.env.get("PATH", "")
         self.env["FAKE_TOOL_LOG"] = str(self.log)
 
-    def run_script(self, *args, script=SCRIPT, expect=0, pass_output_dir=True):
+    def run_script(self, *args, expect=0, pass_output_dir=True):
         """Run the script, assert its exit code and return the completed process."""
         output_args = ["--output-dir", str(self.out)] if pass_output_dir else []
         result = subprocess.run(
-            [sys.executable, str(script), *output_args, *map(str, args)],
+            [sys.executable, str(self.script), *output_args, *map(str, args)],
             capture_output=True,
             text=True,
             cwd=self.root,
@@ -51,6 +58,14 @@ class FakeToolsTestCase(unittest.TestCase):
         )
         self.assertEqual(result.returncode, expect, f"{result.stdout}\n{result.stderr}")
         return result
+
+    def write_config(self, **sections):
+        """Write config.ini beside the script; each keyword is a section of settings."""
+        lines = []
+        for section, values in sections.items():
+            lines.append(f"[{section}]")
+            lines += [f"{key} = {value}" for key, value in values.items()]
+        (self.script_dir / "config.ini").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def write_urls(self, *video_ids):
         """Write a URL-list file and return its path."""

@@ -57,7 +57,7 @@ class TextCleanupTests(unittest.TestCase):
 
         self.assertEqual([c["text"] for c in cues], ["Eh, eh, yo... yo creo.", "Sí, sí."])
         self.assertNotIn("SPEAKER", lingq.render_srt(cues))
-        lingq.audit(cues, lingq.render_srt(cues), lingq.render_txt(cues), auto_captions=True)
+        lingq.audit(cues, lingq.render_srt(cues), auto_captions=True)
 
     def test_parse_srt_accepts_byte_order_mark_and_windows_line_endings(self):
         source = "﻿1\r\n00:00:01,000 --> 00:00:02,000\r\nHola\r\n"
@@ -149,8 +149,7 @@ class GroupingTests(unittest.TestCase):
                 cue(4500, 8000, "저는 점심에 김밥을 먹었어요."),
             ],
         )
-        report = lingq.audit(grouped, lingq.render_srt(grouped), lingq.render_txt(grouped))
-        self.assertTrue(report["txt_srt_text_identical"])
+        lingq.audit(grouped, lingq.render_srt(grouped))  # raises if the SRT differs
 
     def test_continuous_speech_is_split_without_losing_words(self):
         # 30 seconds with no punctuation or pauses, including fillers and repeats.
@@ -191,7 +190,7 @@ class AuditWarningTests(unittest.TestCase):
 
     def warnings_for(self, text="Hello", start=0, end=1000, audio_ms=None):
         cues = [cue(start, end, text)]
-        report = lingq.audit(cues, lingq.render_srt(cues), lingq.render_txt(cues), audio_ms)
+        report = lingq.audit(cues, lingq.render_srt(cues), audio_ms)
         return " ".join(report["warnings"])
 
     def test_warns_above_6000_words(self):
