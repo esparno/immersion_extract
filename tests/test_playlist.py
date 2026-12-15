@@ -1,0 +1,262 @@
+"""End-to-end and unit tests for playlist mode, with external tools faked."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from helpers import FakeToolsTestCase
+
+from lingq_videos import errors, runs, settings, youtube
+
+
+PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLTEST123"
+# The first episode keeps the plain title and is the only one with manual captions.
+# The others share its title, so they get a video ID suffix.
+MANUAL_STEM = "Mi Historia 오늘의 이야기"
+
+
+class PlaylistTests(FakeToolsTestCase):
+    def playlist_folder(self):
+        matches = list(self.out.glob("*__PLTEST123"))
+        self.assertEqual(len(matches), 1, matches)
+        return matches[0]
+
+    def bulk_names(self):
+        return sorted(f.name for f in (self.playlist_folder() / "LingQ_Bulk_Import").iterdir())
+
+    def report(self, stem):
+        return self.read_json(self.playlist_folder() / "Extras" / stem / "report.json")
+
+    def summary(self):
+        return self.read_json(self.playlist_folder() / "report.json")
+
+    def bulk_srt(self, stem=MANUAL_STEM):
+        path = self.playlist_folder() / "LingQ_Bulk_Import" / f"{stem}.srt"
+        return path.read_text(encoding="utf-8")
+
+    def test_layout_has_matching_pairs_an_episode_list_and_extras(self):
+        self.run_script("--playlist", PLAYLIST_URL)
+
+        folder = self.playlist_folder()
+        self.assertEqual(
+            sorted(f.name for f in folder.iterdir()),
+            ["Extras", "LingQ_Bulk_Import", "episodes.txt", "report.json"],
+        )
+        bulk = folder / "LingQ_Bulk_Import"
+        stems = {f.stem for f in bulk.glob("*.mp3")}
+        self.assertEqual(len(self.bulk_names()), 6)  # nothing but MP3/SRT pairs
+        self.assertEqual(len(stems), 3)
+        self.assertEqual(stems, {f.stem for f in bulk.glob("*.srt")})
+        self.assertIn(MANUAL_STEM, stems)
+        self.assertEqual(list((folder / "Extras").rglob("*.mp3")), [])
+
+        episodes = (folder / "episodes.txt").read_text(encoding="utf-8").split("\n\n")
+        self.assertEqual(len(episodes), 3)
+        for block, video_id in zip(episodes, ("both", "auto", "missing"), strict=True):
+            title, url = block.strip().split("\n")
+            self.assertEqual(title, "Title: Mi Historia / 오늘의 이야기")
+            self.assertEqual(url, f"URL: https://www.youtube.com/watch?v={video_id}")
+
+        self.assertEqual((self.summary()["complete"], self.summary()["partial_or_failed"]), (3, 0))
+        self.assertEqual(self.report(MANUAL_STEM)["import_source"], "manual")
+        self.assertIn("MANUAL:", self.bulk_srt())
+        self.assertEqual(len(self.calls("mw")), 2)  # the manual episode needs none
+
+    def test_rerun_reuses_files_and_force_retranscribes(self):
+        self.run_script("--playlist", PLAYLIST_URL)
+        names = self.bulk_names()
+
+        self.run_script("--pl", PLAYLIST_URL)
+        self.assertEqual(len(self.calls("mw")), 2)
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 3)
+        self.assertEqual(self.bulk_names(), names)
+
+        self.run_script("--pl", PLAYLIST_URL, "--force")
+        self.assertEqual(len(self.calls("mw")), 4)
+
+    def test_failed_episode_is_left_out_then_filled_in_on_retry(self):
+        self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"] = "[auto]"
+        self.write_config(**{"import": {"priority": "manual, macwhisper"}})
+        self.run_script("--pl", PLAYLIST_URL, expect=1)
+
+        self.assertEqual(self.summary()["partial_or_failed"], 1)
+        self.assertEqual(len(self.bulk_names()), 4)  # no unpaired MP3
+        extras = self.playlist_folder() / "Extras"
+        self.assertEqual(len(list(extras.rglob("*.mp3"))), 1)
+
+        del self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"]
+        self.run_script("--playlist", PLAYLIST_URL)
+        self.assertEqual(len(self.bulk_names()), 6)
+        self.assertEqual(list(extras.rglob("*.mp3")), [])
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 3)
+
+    def test_episode_without_an_allowed_source_leaves_bulk_import_and_can_return(self):
+        self.run_script("--pl", PLAYLIST_URL)
+        names = self.bulk_names()
+        self.assertEqual(len(names), 6)
+        extras = self.playlist_folder() / "Extras"
+
+        # Only one episode has manual captions, so the other two no longer qualify.
+        self.write_config(**{"import": {"priority": "manual"}})
+        self.run_script("--pl", PLAYLIST_URL, expect=1)
+
+        self.assertEqual(self.bulk_names(), [f"{MANUAL_STEM}.mp3", f"{MANUAL_STEM}.srt"])
+        self.assertEqual(len(list(extras.rglob("*.mp3"))), 2)
+
+        self.write_config(**{"import": {"priority": "manual, macwhisper"}})
+        self.run_script("--pl", PLAYLIST_URL)
+
+        self.assertEqual(self.bulk_names(), names)
+        self.assertEqual(list(extras.rglob("*.mp3")), [])
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 3)
+        self.assertEqual(len(self.calls("mw")), 2)
+
+    def test_episode_layout_gives_each_video_its_own_folder(self):
+        self.write_config(output={"playlist_layout": "episode"})
+
+        self.run_script("--pl", PLAYLIST_URL)
+
+        folder = self.playlist_folder()
+        self.assertEqual(
+            sorted(f.name for f in folder.iterdir()),
+            sorted(
+                [
+                    "Extras",
+                    "episodes.txt",
+                    "report.json",
+                    MANUAL_STEM,
+                    f"{MANUAL_STEM} [auto]",
+                    f"{MANUAL_STEM} [missing]",
+                ]
+            ),
+        )
+        episode = folder / MANUAL_STEM
+        self.assertEqual(
+            sorted(f.name for f in episode.iterdir()),
+            sorted(["Extras", "info.txt", f"{MANUAL_STEM}.mp3", f"{MANUAL_STEM}.srt"]),
+        )
+        self.assertIn(
+            "URL: https://www.youtube.com/watch?v=both", (episode / "info.txt").read_text()
+        )
+
+    def test_layout_option_overrides_the_config(self):
+        self.write_config(output={"playlist_layout": "episode"})
+
+        self.run_script("--pl", PLAYLIST_URL, "--layout", "bulk")
+
+        self.assertEqual(len(self.bulk_names()), 6)
+
+    def test_limit_processes_the_next_unprocessed_videos(self):
+        self.run_script("--pl", PLAYLIST_URL, "--limit", "2")
+        self.assertEqual(len(self.bulk_names()), 4)
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 2)
+
+        self.run_script("--pl", PLAYLIST_URL, "--limit", "2")
+        self.assertEqual(len(self.bulk_names()), 6)
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 3)
+
+        report = self.summary()
+        self.assertEqual((report["total"], report["processed"]), (3, 1))
+        self.assertEqual(report["skipped_already_processed"], 2)
+
+    def test_playlist_limit_comes_from_the_config_file(self):
+        self.write_config(limits={"playlist": 2})
+
+        self.run_script("--pl", PLAYLIST_URL)
+
+        self.assertEqual(len(self.bulk_names()), 4)
+
+    def test_an_episode_whose_details_fail_does_not_stop_the_others(self):
+        self.env["FAKE_METADATA_FAIL"] = "v=auto"
+
+        result = self.run_script("--pl", PLAYLIST_URL, expect=1)
+
+        self.assertEqual(len(self.bulk_names()), 4)
+        self.assertEqual((self.summary()["complete"], self.summary()["partial_or_failed"]), (2, 1))
+        self.assertIn("Video unavailable", result.stderr)
+
+    def test_json_without_pro_stops_a_playlist_run(self):
+        self.env["FAKE_MW_NO_PRO"] = "1"
+        self.write_config(transcription={"format": "json", "macwhisper": "always"})
+
+        result = self.run_script("--pl", PLAYLIST_URL, expect=2)
+
+        self.assertIn("not available in the free version", result.stderr)
+        self.assertEqual(len(self.calls("mw")), 1)
+
+    def test_reversed_playlist_is_processed_last_to_first_with_the_list_in_order(self):
+        self.write_config(order={"reverse_playlist": "yes"})
+
+        self.run_script("--pl", PLAYLIST_URL)
+
+        audio = [call[-1].rsplit("=", 1)[1] for call in self.calls("yt-dlp", "--extract-audio")]
+        self.assertEqual(audio, ["missing", "auto", "both"])
+        listed = (self.playlist_folder() / "episodes.txt").read_text(encoding="utf-8")
+        self.assertEqual(
+            [line.rsplit("=", 1)[1] for line in listed.splitlines() if line.startswith("URL:")],
+            ["both", "auto", "missing"],
+        )
+        self.assertEqual(len(self.bulk_names()), 6)
+
+    def test_reverse_option_and_no_reverse_override_the_config(self):
+        self.run_script("--pl", PLAYLIST_URL, "--reverse")
+        reversed_order = [c[-1].rsplit("=", 1)[1] for c in self.calls("yt-dlp", "--extract-audio")]
+
+        self.write_config(order={"reverse_playlist": "yes"})
+        self.out = self.root / "normal"
+        self.log.unlink()
+        self.run_script("--pl", PLAYLIST_URL, "--no-reverse")
+        normal_order = [c[-1].rsplit("=", 1)[1] for c in self.calls("yt-dlp", "--extract-audio")]
+
+        self.assertEqual(reversed_order, ["missing", "auto", "both"])
+        self.assertEqual(normal_order, ["both", "auto", "missing"])
+
+    def test_episodes_using_automatic_captions_are_listed(self):
+        self.run_script("--pl", PLAYLIST_URL, "--macwhisper", "never", expect=1)
+
+        self.assertEqual(len(self.summary()["used_automatic_captions"]), 1)
+        self.assertEqual(len(self.bulk_names()), 4)
+
+    def test_old_layout_folder_is_left_untouched(self):
+        folder = self.out / "Korean__PLTEST123"
+        (folder / "Reports").mkdir(parents=True)
+        (folder / "Reports" / "_playlist_config.json").write_text('{"language": "ko"}')
+
+        result = self.run_script("--pl", PLAYLIST_URL, expect=2)
+
+        self.assertIn("old layout", result.stderr)
+        self.assertEqual([f.name for f in folder.iterdir()], ["Reports"])
+
+
+class PlaylistNamingTests(unittest.TestCase):
+    def test_duplicate_titles_get_stable_filenames(self):
+        names = {}
+        first = runs.choose_episode_stem("abc1", "Conversation One", names)
+        second = runs.choose_episode_stem("abc2", "Conversation One", names)
+
+        self.assertEqual(first, "Conversation One")
+        self.assertEqual(second, "Conversation One [abc2]")
+        self.assertEqual(runs.choose_episode_stem("abc1", "Renamed Video", names), first)
+
+    def test_refuses_to_mix_languages_in_one_playlist_folder(self):
+        info = {"id": "PLTEST123", "title": "Renamed Playlist"}
+        options = settings.Options("es", [], False, None, "never", ("manual",), "srt", "bulk")
+        entries = [{"id": "abc", "title": "Episode", "url": "https://youtube.com/watch?v=abc"}]
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            extras = base / "Old Playlist Title__PLTEST123" / "Extras"
+            extras.mkdir(parents=True)
+            (extras / "folder.json").write_text(json.dumps({"language": "ko"}))
+
+            with (
+                patch.object(youtube, "get_playlist_info", return_value=(info, entries)),
+                self.assertRaisesRegex(errors.WorkflowError, "already contains ko transcripts"),
+            ):
+                runs.process_playlist(PLAYLIST_URL, base, options)
+
+
+if __name__ == "__main__":
+    unittest.main()

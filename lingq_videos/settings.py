@@ -1,0 +1,149 @@
+"""Settings from config.ini, and the choices that apply to one run."""
+
+from __future__ import annotations
+
+import configparser
+from dataclasses import dataclass
+from pathlib import Path
+
+from .errors import WorkflowError
+
+
+# Optional settings file in the project folder; see config.example.ini.
+CONFIG_FILENAME = "config.ini"
+DEFAULT_OUTPUT_DIR = "~/Lingq_Videos"
+LANGUAGES = ("ko", "es")
+# What MacWhisper saves. JSON needs Pro and is the only one used with speaker detection.
+TRANSCRIPT_FORMATS = ("json", "srt")
+DEFAULT_FORMAT = "srt"
+# Bulk: one folder of MP3/SRT pairs. Episode: one folder per video.
+LAYOUTS = ("bulk", "episode")
+DEFAULT_PLAYLIST_LAYOUT = "bulk"
+DEFAULT_URLS_LAYOUT = "episode"
+# When to run MacWhisper, and which transcript becomes the episode's SRT.
+MACWHISPER_MODES = ("always", "no_manual", "missing_any", "never")
+DEFAULT_MACWHISPER = "no_manual"
+TRANSCRIPT_SOURCES = ("manual", "macwhisper", "auto")
+DEFAULT_PRIORITY = ("manual", "macwhisper", "auto")
+CONFIG_KEYS = {
+    "output": {"directory", "playlist_layout", "urls_layout"},
+    "transcription": {"macwhisper", "format"},
+    "models": {"default", *LANGUAGES},
+    "limits": {"playlist", "urls"},
+    "order": {"reverse_playlist", "reverse_urls"},
+    "import": {"priority"},
+}
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Values from config.ini, or the defaults."""
+
+    output_dir: Path
+    macwhisper: str
+    priority: tuple[str, ...]
+    transcript_format: str
+    models: dict[str, str]
+    playlist_layout: str
+    urls_layout: str
+    playlist_limit: int | None
+    urls_limit: int | None
+    playlist_reverse: bool
+    urls_reverse: bool
+
+
+@dataclass(frozen=True)
+class Options:
+    """Choices that apply to every episode in a run."""
+
+    language: str
+    cookies: list[str]
+    force: bool
+    model: str | None  # None uses the model selected in the MacWhisper app
+    macwhisper: str
+    priority: tuple[str, ...]
+    transcript_format: str
+    layout: str
+    limit: int | None = None
+    retry: bool = False
+    reverse: bool = False  # process the videos last to first
+
+
+def _read_values(config_file: Path) -> dict[str, str]:
+    """Read every setting in the file, rejecting unknown sections and settings."""
+    config = configparser.ConfigParser(interpolation=None)
+    values: dict[str, str] = {}
+    try:
+        if config_file.is_file():
+            config.read_string(config_file.read_text(encoding="utf-8-sig"))
+        for section in config.sections():
+            for key, value in config.items(section):
+                if key not in CONFIG_KEYS.get(section, ()):
+                    raise ValueError(f"unknown setting '{key}' under [{section}]")
+                values[key] = value.strip().strip("\"'")
+                # A blank limit means no limit.
+                if not values[key] and section != "limits":
+                    raise ValueError(f"'{key}' is empty")
+    except (configparser.Error, ValueError, OSError) as exc:
+        raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc
+    return values
+
+
+def _choice(values: dict[str, str], key: str, allowed: tuple[str, ...], default: str) -> str:
+    """Return a setting that must be one of a few words, ignoring capitals."""
+    value = values.get(key, default).lower()
+    if value not in allowed:
+        raise ValueError(f"{key} must be one of: {', '.join(allowed)}")
+    return value
+
+
+def _priority(value: str | None) -> tuple[str, ...]:
+    """Parse the comma-separated order of transcript sources."""
+    if value is None:
+        return DEFAULT_PRIORITY
+    names = tuple(name.strip().lower() for name in value.split(",") if name.strip())
+    if not names or set(names) - set(TRANSCRIPT_SOURCES) or len(set(names)) != len(names):
+        raise ValueError(f"priority must list some of: {', '.join(TRANSCRIPT_SOURCES)}")
+    return names
+
+
+def _yes_no(values: dict[str, str], key: str) -> bool:
+    """Parse a yes/no setting, which is no when left out."""
+    value = values.get(key, "no").lower()
+    if value not in ("yes", "no", "true", "false"):
+        raise ValueError(f"{key} must be yes or no")
+    return value in ("yes", "true")
+
+
+def _limit(key: str, value: str | None) -> int | None:
+    """Parse a limit; blank, 0 or negative means no limit."""
+    try:
+        number = int(value or 0)
+    except ValueError:
+        raise ValueError(f"{key} under [limits] must be a whole number") from None
+    return number if number > 0 else None
+
+
+def load_settings(config_file: Path) -> Settings:
+    """Read the config file, using defaults for anything it doesn't set.
+
+    A relative output directory is measured from the config file's folder.
+    """
+    values = _read_values(config_file)
+    try:
+        settings = {
+            "macwhisper": _choice(values, "macwhisper", MACWHISPER_MODES, DEFAULT_MACWHISPER),
+            "priority": _priority(values.get("priority")),
+            "transcript_format": _choice(values, "format", TRANSCRIPT_FORMATS, DEFAULT_FORMAT),
+            "playlist_layout": _choice(values, "playlist_layout", LAYOUTS, DEFAULT_PLAYLIST_LAYOUT),
+            "urls_layout": _choice(values, "urls_layout", LAYOUTS, DEFAULT_URLS_LAYOUT),
+            "playlist_limit": _limit("playlist", values.get("playlist")),
+            "urls_limit": _limit("urls", values.get("urls")),
+            "playlist_reverse": _yes_no(values, "reverse_playlist"),
+            "urls_reverse": _yes_no(values, "reverse_urls"),
+        }
+    except ValueError as exc:
+        raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc
+    directory = Path(values.get("directory", DEFAULT_OUTPUT_DIR)).expanduser()
+    models = {key: values[key] for key in ("default", *LANGUAGES) if key in values}
+    return Settings(output_dir=config_file.parent / directory, models=models, **settings)

@@ -1,0 +1,363 @@
+# Immersion Extract
+
+Prepare YouTube videos and entire playlists for language study in [LingQ](https://www.lingq.com/) using [yt-dlp](https://github.com/yt-dlp/yt-dlp), FFmpeg and MacWhisper on macOS.
+
+It downloads a video's audio, collects YouTube captions, transcribes the audio with MacWhisper, and produces timed SRT files to study from. It supports **Korean (`ko`) and Spanish (`es`)**.
+
+This is an independent tool; it is not affiliated with LingQ, YouTube or MacWhisper.
+
+## Quick start
+
+You need macOS and [MacWhisper](https://macwhisper.com/) (free or Pro) with its command-line tool (`mw`) and a downloaded model ([setup](#3-set-up-macwhisper)). Then, from the project folder:
+
+```bash
+brew install python yt-dlp ffmpeg deno
+bash install.sh
+immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --language es
+```
+
+Import the MP3 and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's folder in `~/Lingq_Videos`, into LingQ.
+
+## Features
+
+- Process a YouTube playlist, or a text file of individual video URLs.
+- Get one MP3 and one SRT per episode, with matching names.
+- Choose when MacWhisper runs and which transcript is preferred.
+- Works with the free or Pro version of MacWhisper, with your choice of model for each language.
+- Organize output as one folder of MP3/SRT pairs for bulk import, or a folder per video.
+- Work through long lists in steps with `--limit`.
+- Set your defaults in a `config.ini` file.
+- Regroup short MacWhisper segments into readable timed subtitles without paraphrasing the recognized speech.
+- Keep the original captions and MacWhisper output, so reruns don't repeat finished work.
+- Continue with other videos when an episode fails.
+
+## Requirements
+
+| Dependency | Purpose |
+| --- | --- |
+| macOS | Platform. The launcher script works in bash or zsh |
+| Python 3.10+ | Main script; standard library only, no pip requirements for this project |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | YouTube metadata, audio and captions |
+| [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`) | Audio/subtitle conversion and audio duration checks |
+| [Deno](https://deno.com/) and `yt-dlp-ejs` | YouTube JavaScript challenge support in current yt-dlp releases |
+| [MacWhisper](https://macwhisper.com/) with CLI (`mw`), free or Pro | Local speech recognition |
+| Downloaded MacWhisper model | Transcription in the selected language |
+| Supported browser (optional) | YouTube authentication; Chrome is the default |
+
+Windows and Linux are not supported by the current MacWhisper workflow.
+
+## Installation
+
+### 1. Install the command
+
+Open Terminal in the project folder and run:
+
+```bash
+bash install.sh
+```
+
+This adds a command named `immersion-extract` that works from any folder. It is a link to this project, so changes you make to the code apply the next time you run it, with nothing to reinstall. If you move or delete the project folder, run `bash install.sh` again from its new location.
+
+- The command goes in `~/.local/bin`. If that folder isn't on your `PATH`, the script tells you the line to add.
+- `bash install.sh --dir FOLDER` puts the command in a different folder.
+- `bash install.sh --uninstall` removes the command.
+
+You can also skip this step and run `immersion-extract` from the project folder instead of `immersion-extract`.
+
+### 2. Install command-line tools
+
+If you use [Homebrew](https://brew.sh/):
+
+```bash
+brew install python yt-dlp ffmpeg deno
+```
+
+If you install yt-dlp through another package manager, ensure the JavaScript challenge solver (`yt-dlp-ejs`) is also installed and available to that installation. See the [official yt-dlp EJS setup guide](https://github.com/yt-dlp/yt-dlp/wiki/EJS). Deno is detected automatically by current yt-dlp releases when available on `PATH`.
+
+### 3. Set up MacWhisper
+
+1. Install MacWhisper.
+2. Install its command-line tool (in the app, see **Settings → Advanced → Command-Line Tool**; the location may vary by version).
+3. Download the model(s) you intend to use and complete any macOS permissions prompts.
+
+Run `mw models list` to see your model IDs. To choose one per language, see [Settings](#settings); otherwise the model selected in the app is used. The default `format = srt` works without Pro; set `format = json` if you have Pro and want speaker detection. With `json` and no Pro, the run stops with an error. The example config suggests `whisperkit:openai_whisper-small`. MacWhisper doesn't publish which models are free, so check that it works with your version, or change the line.
+
+### 4. Verify your installation
+
+```bash
+python3 --version
+yt-dlp --version
+ffmpeg -version
+ffprobe -version
+deno --version
+mw version
+immersion-extract --help
+```
+
+All required executables must be on your `PATH`. Before starting a large playlist, test the workflow with a single video and verify one import in LingQ.
+
+## Usage
+
+### Process an entire YouTube playlist
+
+```bash
+immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --language es
+```
+
+Short aliases are also supported:
+
+```bash
+immersion-extract --pl 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -l ko
+```
+
+Replace `PLAYLIST_ID` with a real playlist ID. The script processes accessible, unique video IDs in playlist order. Invalid or unavailable entries may be skipped or reported as failed. Completed episodes are retained if others fail.
+
+### Process individual videos
+
+Copy the example list, then add one YouTube video URL per line:
+
+```bash
+cp youtube_urls.example.txt youtube_urls.txt
+```
+
+Blank lines and lines beginning with `#` are ignored. Duplicate URL strings are skipped. A video URL containing `&list=...` still processes just that video in URL-list mode.
+
+```bash
+# Korean (default)
+immersion-extract
+
+# Spanish
+immersion-extract --language es
+
+# Use a different URL-list file
+immersion-extract ~/Documents/my_video_urls.txt -l es
+```
+
+Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs to prevent the shell from interpreting `?` or `&`.
+
+### Command-line options
+
+| Option | Description | Default |
+| --- | --- | --- |
+| `urls` (positional) | Path to a file of individual video URLs | `youtube_urls.txt` in the project folder |
+| `--playlist URL`, `--pl URL` | Process a YouTube playlist instead of a URL list | None |
+| `--language {ko,es}`, `-l {ko,es}` | Transcript language | `ko` |
+| `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
+| `--model MODEL_ID` | Override the MacWhisper model | `config.ini` setting, else the app's selection |
+| `-n COUNT`, `--limit COUNT` | Process at most COUNT videos, skipping ones an earlier run already processed; `0` means no limit | `config.ini` setting, else no limit |
+| `--reverse` / `--no-reverse` | Process the videos last to first; with `--limit`, the limit counts from the end of the list | `config.ini` setting, else off |
+| `--retry` | With `--limit`, retry videos that failed or only partly worked | Off |
+| `--layout {bulk,episode}` | Organize output as one folder of pairs, or a folder per video | `config.ini` setting, else `bulk` for playlists and `episode` for URL lists |
+| `--batch-name NAME` | Folder name for a URL-list run with the bulk layout | The first video's title |
+| `--macwhisper MODE` | When to transcribe: `always`, `no_manual`, `missing_any`, `never` | `config.ini` setting, else `no_manual` |
+| `--browser NAME`, `-b NAME`, `--cookies-from-browser NAME` | Browser from which yt-dlp reads cookies | `chrome` |
+| `--no-browser-cookies` | Disable browser cookie extraction | Off |
+| `--force` | Re-run MacWhisper even if a transcript is saved; with `--limit`, also stop skipping processed videos | Off |
+| `--help`, `-h` | Show help and exit | — |
+
+Supported browsers: `chrome`, `firefox`, `safari`, `brave`, `edge`. The browser selection and `--no-browser-cookies` options are mutually exclusive.
+
+```bash
+# Use another browser
+immersion-extract -l es -b safari
+
+# Use a public video list without browser cookies
+immersion-extract -l es --no-browser-cookies
+
+# Customize model and destination
+immersion-extract -l es \
+  --model parakeet-pro:nvidia_parakeet-v3 \
+  --output-dir "$HOME/Documents/Lingq_Videos"
+
+# Re-transcribe previously downloaded audio
+immersion-extract -l es --force
+
+# Do 10 videos at a time: run it again for the next 10
+immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10
+
+# Start from the end of the playlist instead: the last 10 first, then the 10 before them
+immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10 --reverse
+
+# Try the failed videos again, still 10 at a time
+immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10 --retry
+
+# Put a list of URLs into one folder of MP3/SRT pairs, with a name you choose
+immersion-extract --layout bulk --batch-name "Week 1"
+```
+
+### YouTube authentication
+
+The script passes `--cookies-from-browser chrome` to yt-dlp by default for metadata, audio and subtitle requests. Use a browser profile that can access the videos; macOS may request keychain or cookie database permissions. The script does not export a cookie file. Browser login is not a guarantee that YouTube will permit a download.
+
+The script also passes `--ignore-config`, so options in your global yt-dlp configuration do not automatically affect it.
+
+## Settings
+
+Settings are optional. To change them, copy the example file and edit the copy:
+
+```bash
+cp config.example.ini config.ini
+```
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| `directory` under `[output]` | Where output goes, including the folder's name | `~/Lingq_Videos` |
+| `playlist` and `urls` under `[limits]` | Most videos to process per run (see `--limit`); omit or use `0` for no limit | No limit |
+| `reverse_playlist`, `reverse_urls` under `[order]` | `yes` to process videos from the last to the first | `no` |
+| `playlist_layout`, `urls_layout` under `[output]` | `bulk` (one folder of matching MP3/SRT pairs) or `episode` (a folder per video) | `bulk` and `episode` |
+| `macwhisper` under `[transcription]` | When to transcribe (below) | `no_manual` |
+| `format` under `[transcription]` | `srt` (works without Pro) or `json` (needs Pro, detects speakers) | `srt` |
+| `default`, `ko`, `es` under `[models]` | MacWhisper model IDs; a language setting wins over `default` | The model selected in the app |
+| `priority` under `[import]` | Sources in order of preference: `manual`, `macwhisper`, `auto` | `manual, macwhisper, auto` |
+
+| `macwhisper` value | MacWhisper runs |
+| --- | --- |
+| `always` | On every episode |
+| `no_manual` | Only without manual YouTube captions |
+| `missing_any` | Unless both manual and automatic captions are available |
+| `never` | Not at all |
+
+The first source in `priority` that is available becomes the episode's SRT. Leave a source out to never import it. A saved MacWhisper transcript is used under any `macwhisper` value.
+
+Command-line options override the file for a single run: `--output-dir`, `--model`, `--macwhisper`, `--layout`, `--limit` and `--reverse`. If you change `directory`, move your existing output there, or it will be downloaded and transcribed again.
+
+## Output and LingQ import
+
+The layout setting chooses between two arrangements. Playlists default to `bulk` and URL lists to `episode`.
+
+### Bulk layout
+
+```text
+Playlist Title__PLAYLIST_ID/
+├── LingQ_Bulk_Import/
+│   ├── Episode One.mp3
+│   ├── Episode One.srt
+│   ├── Episode Two.mp3
+│   └── Episode Two.srt
+├── Extras/              # original captions, MacWhisper output and details, per episode
+├── episodes.txt         # title and URL of every episode
+└── report.json          # summary, including failures
+```
+
+A URL list in bulk layout is arranged the same way. Its folder is named after the first video, or by `--batch-name`.
+
+### Episode layout
+
+```text
+Video Title__VIDEO_ID/
+├── Video Title.mp3
+├── Video Title.srt
+├── info.txt             # title and URL
+└── Extras/              # original captions, MacWhisper output and details
+```
+
+For a playlist in episode layout, each video's folder is inside the playlist folder, beside `episodes.txt` and `report.json`.
+
+Changing the layout and rerunning treats the videos as new, so they will be downloaded and transcribed again.
+
+An episode with no usable transcript gets no SRT. In playlist mode it is also left out of `LingQ_Bulk_Import/`.
+
+To import:
+
+1. Switch LingQ to the study language and choose a course.
+2. Import the SRT files with their matching MP3s. Start with one pair and check that the audio and timestamps line up.
+3. Copy titles and URLs from `episodes.txt` or `info.txt` if you want them on the lessons.
+
+This tool prepares local files; it does not upload anything to LingQ.
+
+## Transcript handling and quality checks
+
+| Source | Handling |
+| --- | --- |
+| Manual YouTube captions | Saved as downloaded; cue boundaries are kept in the SRT. |
+| Automatic YouTube captions | Saved as downloaded; imported only according to `priority`. |
+| MacWhisper | Saved as SRT, or as JSON with speaker detection (Pro), and regrouped for study. |
+
+Caption selection prefers the requested language and then matching regional variants (for example, `es-419` or `es-MX`). It does not translate the audio. Automatic captions may be inaccurate; in the bulk layout, `report.json` lists the episodes that use them.
+
+MacWhisper grouping combines adjacent segments (from the same speaker, when known), preferring sentence endings, pauses and punctuation. It targets roughly five-second cues, with ordinary upper limits of eight seconds and 90 characters for Korean or 120 for Spanish. A short sentence tail can extend the duration limit by up to 1.5 seconds. A single overly long segment is retained rather than divided using invented timestamps. Small timing glitches in MacWhisper output (up to two seconds out of order, or zero-length segments) are repaired without reordering any words; larger errors fail the transcript.
+
+The script removes subtitle markup, speaker labels and standalone non-speech markers (such as `[music]`). It does not correct grammar, paraphrase or remove repeated words.
+
+The built-in checks validate cue timing and that the SRT matches the transcript. Reports also flag very large lessons (over about 6,000 words), transcripts that start late or end early, and overlong cues. These checks do **not** measure transcription accuracy, so review important lessons yourself.
+
+## Rerunning and recovering from failures
+
+- Rerun with the same input, language and destination to reuse downloaded MP3s, captions and MacWhisper transcripts. Video details are still fetched from YouTube.
+- To work through a long list in steps, use `--limit`: `-n 10` processes 10 videos, and running it again does the next 10. A video counts as processed once an earlier run finished it, even if it failed. Add `--retry` to try failed videos again (successful ones are still skipped), or run without `--limit`. `--force` also redoes the transcription.
+- Changing `priority` and rerunning replaces the SRT using what is already saved.
+- Use `--force` to transcribe again, for example after changing models. It does not download audio or captions again.
+- A folder holds one language. To process the same videos in another language, use a different `--output-dir`.
+- One failed episode does not stop the run. Check `report.json` in the playlist or batch folder (bulk layout), or `Extras/report.json` in a video's folder (episode layout).
+
+## Troubleshooting
+
+### `Requested format is not available`
+
+YouTube changes can cause yt-dlp extraction to fail even when a video plays in the browser. First update your installed tools using the package manager that installed them. For Homebrew:
+
+```bash
+brew update
+brew upgrade yt-dlp deno
+```
+
+Check that the JavaScript runtime and EJS solver are available; see the [yt-dlp EJS guide](https://github.com/yt-dlp/yt-dlp/wiki/EJS). Test a failing video by itself, with diagnostics enabled:
+
+```bash
+yt-dlp --ignore-config --no-playlist --cookies-from-browser chrome \
+  --verbose --list-formats 'https://www.youtube.com/watch?v=VIDEO_ID'
+```
+
+If audio formats are listed, test the metadata request used by the script:
+
+```bash
+yt-dlp --ignore-config --no-playlist --cookies-from-browser chrome \
+  --verbose -J 'https://www.youtube.com/watch?v=VIDEO_ID' > /tmp/lingq_video_test.json
+```
+
+For a public video, repeat without `--cookies-from-browser chrome` to isolate authentication issues. If only the unauthenticated command works, try the script's `--no-browser-cookies` flag. The script suppresses some yt-dlp warnings, which is why running these diagnostic commands directly is useful.
+
+### `Missing command` or MacWhisper fails
+
+Confirm the dependencies in the installation section, especially `mw version`. Check the model ID, downloaded model, the `format` setting (`json` needs Pro) and CLI permissions. A missing or failing MacWhisper CLI is reported when transcription is attempted; the initial tool check only covers yt-dlp, ffmpeg and ffprobe.
+
+### Missing manual or automatic captions
+
+Not every video has captions in the requested language. Missing tracks are normal. If YouTube lists a track but the download fails, consult the episode report and rerun after resolving the underlying error. The next source in your `priority` setting is used instead.
+
+### Large playlists or interrupted runs
+
+Episodes are processed one at a time. If errors repeat, fix the issue, test one video and rerun the same playlist; existing successful artifacts can be reused.
+
+## Development and tests
+
+The code is in the `lingq_videos/` package, one module per job:
+
+| Module | What it does |
+| --- | --- |
+| `cli.py` | The command line |
+| `settings.py` | `config.ini` and the choices for one run |
+| `runs.py` | A whole run: a playlist, a batch of URLs, or a list of videos |
+| `episode.py` | One episode: its audio, transcripts and chosen SRT |
+| `youtube.py`, `tools.py` | Talking to YouTube and the external programs |
+| `macwhisper.py` | Running MacWhisper and reading its output |
+| `subtitles.py`, `grouping.py`, `quality.py` | Reading, joining and checking subtitles |
+| `files.py`, `errors.py` | Small shared helpers |
+
+Format and check the code with [ruff](https://docs.astral.sh/ruff/) (its settings are in `pyproject.toml`):
+
+```bash
+ruff format . && ruff check .
+```
+
+Run the test suite from the project directory:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Tests cover transcript parsing and grouping, settings and options, source priority, both layouts, `--limit`, caching, input checking and failure handling. External tools are simulated in the workflow tests.
+
+## Responsible use
+
+Only download and process content you have permission to use. Respect copyright, platform terms and access restrictions. This project is licensed under the [MIT License](LICENSE).

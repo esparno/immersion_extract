@@ -1,0 +1,45 @@
+# macOS filesystem and archive metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+__MACOSX/
+
+# Python bytecode, environments, and test tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local editor configuration
+.idea/
+.vscode/
+*.swp
+
+# Personal inputs and authentication material
+/youtube_urls.txt
+/youtube_urls.local.txt
+/config.ini
+cookies.txt
+cookies-*.txt
+*_cookies.txt
+
+# Generated output (default output lives outside the repository)
+/output/
+/outputs/
+**/LingQ_Bulk_Import/
+**/Extras/
+**/audio_download_*/
+**/manual_subs_*/
+**/auto_subs_*/
+*.mp3
+*.srt
+info.txt
+episodes.txt
+*.log
