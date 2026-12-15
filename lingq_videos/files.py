@@ -12,9 +12,11 @@ from typing import Any
 from .errors import WorkflowError
 
 
-MAX_NAME_LENGTH = 88  # longest file or folder name made from a title
+MAX_NAME_LENGTH = 88  # longest folder name made from a title (episode file names are shorter)
 UNTITLED_VIDEO = "Untitled Video"
 REPORT_FILE = "report.json"  # an episode's report, and a run's summary
+BULK_FOLDER = "LingQ_Bulk_Import"
+EXTRAS_FOLDER = "Extras"
 
 
 def utc_now() -> str:
@@ -27,12 +29,16 @@ def is_valid_file(path: Path) -> bool:
     return path.is_file() and path.stat().st_size > 0
 
 
-def slug(text: str) -> str:
-    """Turn a title into a safe file or folder name of up to MAX_NAME_LENGTH characters."""
+def safe_name(text: str) -> str:
+    """Make text safe to use in a file name, without shortening it."""
     text = unicodedata.normalize("NFC", text)
     text = re.sub(r"[/\\\x00-\x1f:<>|?*\"]", " ", text)
-    text = re.sub(r"\s+", " ", text).strip(" .")
-    return text[:MAX_NAME_LENGTH].rstrip(" .") or "Untitled"
+    return re.sub(r"\s+", " ", text).strip(" .")
+
+
+def slug(text: str) -> str:
+    """Turn a title into a safe folder name of up to MAX_NAME_LENGTH characters."""
+    return safe_name(text)[:MAX_NAME_LENGTH].rstrip(" .") or "Untitled"
 
 
 def clean_title(title: object, default: str) -> str:
@@ -66,3 +72,10 @@ def read_saved_json(path: Path) -> dict[str, Any]:
     except (ValueError, OSError) as exc:
         raise WorkflowError(f"Cannot read {path}: {exc}") from exc
     return value
+
+
+def episode_dirs(folder: Path, layout: str, stem: str) -> tuple[Path, Path]:
+    """Where an episode's MP3/SRT go, and where its other files (such as its report) are kept."""
+    if layout == "bulk":
+        return folder / BULK_FOLDER, folder / EXTRAS_FOLDER / stem
+    return folder / stem, folder / stem / EXTRAS_FOLDER

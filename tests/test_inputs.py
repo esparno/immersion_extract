@@ -20,6 +20,7 @@ from lingq_videos import (
     files,
     grouping,
     macwhisper,
+    names as naming,
     runs,
     settings,
     subtitles,
@@ -158,14 +159,16 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(files.clean_title("", "Fallback"), "Fallback")
         self.assertEqual(files.clean_title(None, "Fallback"), "Fallback")
 
-    def test_long_names_use_one_shared_limit(self):
+    def test_folder_names_and_file_names_have_their_own_limits(self):
         self.assertEqual(len(files.slug("a" * 500)), files.MAX_NAME_LENGTH)
-        names = {"x": "a" * files.MAX_NAME_LENGTH}
+        title = "palabra " * 30
+        taken = {"x": naming.shorten_title(title)}
 
-        stem = runs.choose_episode_stem("abc", "a" * 500, names)
+        stem = runs.choose_episode_stem("abc", title, taken)
 
-        self.assertLessEqual(len(stem), files.MAX_NAME_LENGTH)
+        # The same title again is told apart by its video ID, and still fits.
         self.assertTrue(stem.endswith(" [abc]"))
+        self.assertLessEqual(naming.byte_size(stem), naming.MAX_NAME_BYTES)
 
 
 class SavedStateTests(TempDirTestCase):
