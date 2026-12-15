@@ -258,7 +258,7 @@ The `LingQ_BACKUP_*.txt` files are plain-text alternatives without subtitle timi
 
 Caption selection prefers the requested language and then matching regional variants (for example, `es-419` or `es-MX`). It does not translate the audio. Automatic caption tracks may contain translated or inaccurate content; inspect them before use.
 
-MacWhisper grouping combines adjacent segments from the same speaker, preferring sentence endings, pauses and punctuation. It targets roughly five-second cues, with ordinary upper limits of eight seconds and 90 characters for Korean or 120 for Spanish. A short sentence tail can extend the duration limit by up to 1.5 seconds. A single overly long ASR segment is retained rather than divided using invented timestamps.
+MacWhisper grouping combines adjacent segments from the same speaker, preferring sentence endings, pauses and punctuation. It targets roughly five-second cues, with ordinary upper limits of eight seconds and 90 characters for Korean or 120 for Spanish. A short sentence tail can extend the duration limit by up to 1.5 seconds. A single overly long ASR segment is retained rather than divided using invented timestamps. Small timing glitches in MacWhisper output (up to two seconds out of order, or zero-length segments) are repaired without reordering any words; larger errors fail the transcript.
 
 The script removes subtitle markup, obvious structural speaker labels and recognized standalone non-speech markers (such as `[music]`). It does not intentionally correct grammar, paraphrase, remove repeated spoken words or rewrite recognized speech. Speaker metadata is retained in the original MacWhisper JSON; the fine-grained SRT is reconstructed from the original segments with structural cleanup, not a byte-for-byte raw MacWhisper export.
 
@@ -320,9 +320,15 @@ Stop with `Ctrl+C` if repeated errors occur. The current implementation processe
 .
 ├── lingq_videos.py          # Main workflow and CLI
 ├── run_lingq_videos.sh      # zsh launcher
-├── test_lingq_videos.py     # Transcript and single-video tests
-├── test_playlist.py         # Playlist workflow tests
+├── tests/
+│   ├── test_transcripts.py  # Caption selection, cleanup, grouping and QA
+│   ├── test_single_video.py # URL-list mode, end to end
+│   ├── test_playlist.py     # Playlist mode, end to end
+│   ├── helpers.py           # Shared test setup
+│   └── fake_tool.py         # Stand-in for yt-dlp, ffmpeg and mw
+├── .github/workflows/       # Runs the tests on GitHub
 ├── README.md
+├── LICENSE
 └── .gitignore
 ```
 
@@ -331,7 +337,7 @@ Stop with `Ctrl+C` if repeated errors occur. The current implementation processe
 Run the test suite from the project directory:
 
 ```bash
-python3 -m unittest -v test_lingq_videos.py test_playlist.py
+python3 -m unittest discover -s tests -v
 ```
 
 Tests cover transcript parsing and grouping, source separation, Spanish and Korean handling, preservation of repetitions, manual-caption priority and fallback, output layout, caching, forced transcription and partial failures. External tools are simulated in the workflow tests. A passing suite does not establish compatibility with the live YouTube service, installed MacWhisper models or current LingQ import behavior; those require a local smoke test.
