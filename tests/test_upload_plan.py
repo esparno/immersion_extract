@@ -368,9 +368,7 @@ class LessonProblemTests(unittest.TestCase):
     def test_an_error_without_a_reason_still_counts(self):
         reply = {"lessons": [{"status": "error"}]}
 
-        self.assertEqual(
-            upload.lesson_problems(reply, self.sent("A")), ["LingQ reported an error"]
-        )
+        self.assertEqual(upload.lesson_problems(reply, self.sent("A")), ["LingQ reported an error"])
 
     def test_replies_are_matched_by_title_when_the_count_differs(self):
         reply = {"lessons": [{"title": "B", "status": "success"}]}

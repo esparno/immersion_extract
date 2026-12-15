@@ -128,7 +128,6 @@ class UploadUnitTests(unittest.TestCase):
         )
 
 
-
 class ApiHelperTests(unittest.TestCase):
     def test_the_environment_key_wins_over_config_ini_and_is_trimmed(self):
         with patch.dict(os.environ, {"LINGQ_API_KEY": "  from-env \n"}):
@@ -137,9 +136,11 @@ class ApiHelperTests(unittest.TestCase):
             self.assertEqual(lingq_api.find_api_key("from-config"), "from-config")
 
     def test_no_key_anywhere_says_where_to_set_one(self):
-        with patch.dict(os.environ, {"LINGQ_API_KEY": ""}):
-            with self.assertRaisesRegex(WorkflowError, "LINGQ_API_KEY.*\\[lingq\\]"):
-                lingq_api.find_api_key(None)
+        with (
+            patch.dict(os.environ, {"LINGQ_API_KEY": ""}),
+            self.assertRaisesRegex(WorkflowError, "LINGQ_API_KEY.*\\[lingq\\]"),
+        ):
+            lingq_api.find_api_key(None)
 
     def test_requests_go_to_lingq_unless_a_test_points_elsewhere(self):
         with patch.dict(os.environ, clear=False):

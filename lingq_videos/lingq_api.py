@@ -160,8 +160,7 @@ def resolve_course(value: str, key: str, language: str) -> int:
     matches = exact or matches
     if not matches:
         raise WorkflowError(
-            f"No {language} course has {value!r} in its title. "
-            "List them with the courses command."
+            f"No {language} course has {value!r} in its title. List them with the courses command."
         )
     if len(matches) > 1:
         listing = "\n".join(f"  {course_id}  {title}" for course_id, title in matches[:10])
@@ -259,9 +258,7 @@ def send_import(
     files: list[Path] = []
     described = []
     for position, title, audio, subtitles in lessons:
-        described.append(
-            {"pos": position, "title": title, "files": [len(files), len(files) + 1]}
-        )
+        described.append({"pos": position, "title": title, "files": [len(files), len(files) + 1]})
         files += [audio, subtitles]
     course = ("collection", str(course_id)) if course_id else ("collection_title", course_title)
     body = MultipartBody(

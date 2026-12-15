@@ -73,8 +73,11 @@ class FakeLingQ:
                     for lesson_id, body, _ in owner.patches:
                         if lesson_id == int(detail[1]) and not body.get("_lost"):
                             merged |= body
-                    reply = {"id": int(detail[1]), "originalUrl": merged.get("originalUrl"),
-                             "videoUrl": merged.get("video")}
+                    reply = {
+                        "id": int(detail[1]),
+                        "originalUrl": merged.get("originalUrl"),
+                        "videoUrl": merged.get("video"),
+                    }
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
