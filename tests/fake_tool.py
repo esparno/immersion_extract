@@ -7,6 +7,7 @@ FAKE_TOOL_LOG so tests can check what was run.
 
 Environment switches for simulating failures:
     FAKE_MANUAL_FAIL               manual caption downloads fail
+    FAKE_CAPTION_FAIL              downloads of the caption track with this code fail
     FAKE_MW_FAIL_IF_PATH_CONTAINS  transcription fails for matching audio paths
     FAKE_HANG                      video details take 30 seconds, for testing Ctrl+C
     FAKE_INFO                      JSON of details that replace or add to a video's metadata
@@ -85,6 +86,8 @@ def download_captions(args):
         sys.exit(9)
     if not is_auto and os.environ.get("FAKE_MANUAL_FAIL"):
         sys.exit(90)
+    if os.environ.get("FAKE_CAPTION_FAIL") == value_after(args, "--sub-langs"):
+        sys.exit(91)
 
     speech = "AUTOMATIC: Eh, eh, sigo..." if is_auto else "MANUAL: Hola, pues..."
     path = value_after(args, "--output").replace(

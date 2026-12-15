@@ -790,3 +790,153 @@ class LanguageRunTests(SingleVideoTestCase):
         result = self.run_script(self.write_urls("both"))
 
         self.assertIn("no remove_markers set in config.ini", result.stdout)
+
+    def mw_language_and_model(self, *args):
+        """Transcribe a fresh copy of one video; return the language and model mw was given."""
+        self.log.unlink(missing_ok=True)
+        self.out = Path(tempfile.mkdtemp(dir=self.root))
+        self.run_script(self.write_urls("missing"), *args)
+        (call,) = self.calls("mw")
+        model = call[call.index("--model") + 1] if "--model" in call else None
+        return call[call.index("--language") + 1], model
+
+    def test_the_model_is_the_languages_own_then_its_base_languages_then_the_default(self):
+        for models, language, expected in (
+            ({"default": "d:m"}, "pt-br", "d:m"),
+            ({"default": "d:m", "pt": "pt:m"}, "pt-br", "pt:m"),  # a region uses its language
+            ({"default": "d:m", "pt": "pt:m", "pt-br": "br:m"}, "pt-br", "br:m"),
+            ({"default": "d:m", "pt": "pt:m", "pt-br": "br:m"}, "pt-pt", "pt:m"),
+            ({"default": "d:m", "pt": "pt:m"}, "ko", "d:m"),
+            ({"default": "d:m", "ko": "ko:m"}, "KO", "ko:m"),
+            ({"pt": "pt:m"}, "fr", None),  # nothing for this language: the app's choice
+        ):
+            with self.subTest(models=models, language=language):
+                self.write_config(models=models)
+                _, model = self.mw_language_and_model("--language", language)
+                self.assertEqual(model, expected)
+
+    def test_the_model_option_beats_every_model_setting(self):
+        self.write_config(models={"default": "d:m", "pt": "pt:m", "pt-br": "br:m"})
+
+        _, model = self.mw_language_and_model("--language", "pt-br", "--model", "one:off")
+
+        self.assertEqual(model, "one:off")
+
+    def test_macwhisper_codes_for_several_languages(self):
+        for given, expected in (("ko", "ko"), ("es-MX", "es"), ("zh-Hans", "zh"), ("yue", "yue")):
+            with self.subTest(language=given):
+                language, _ = self.mw_language_and_model("--language", given)
+                self.assertEqual(language, expected)
+
+    def test_a_language_set_in_a_regional_section_reaches_macwhisper(self):
+        (self.script_dir / "config.ini").write_text(
+            "[output]\nlanguage = ko\n[languages.pt]\nmacwhisper_code = por\n"
+            "[languages.pt-br]\nmacwhisper_code = pt-br\n",
+            encoding="utf-8",
+        )
+
+        self.assertEqual(self.mw_language_and_model("--language", "pt")[0], "por")
+        self.assertEqual(self.mw_language_and_model("--language", "pt-pt")[0], "por")
+        self.assertEqual(self.mw_language_and_model("--language", "pt-br")[0], "pt-br")
+
+    def test_a_folder_keeps_the_code_it_was_made_with_for_the_same_language(self):
+        playlist = "https://www.youtube.com/playlist?list=PLTEST123"
+        self.run_script("--pl", playlist, "--language", "es")
+        self.run_script("--pl", playlist, "--language", "es-MX")
+
+        folder = next(self.out.glob("*__PLTEST123"))
+        self.assertEqual(self.read_json(folder / "Extras" / "folder.json"), {"language": "es"})
+
+    def test_a_forced_switch_records_the_new_language_in_the_folder(self):
+        playlist = "https://www.youtube.com/playlist?list=PLTEST123"
+        self.run_script("--pl", playlist, "--language", "ko")
+        self.run_script("--pl", playlist, "--language", "es", "--force")
+
+        folder = next(self.out.glob("*__PLTEST123"))
+        self.assertEqual(self.read_json(folder / "Extras" / "folder.json"), {"language": "es"})
+
+    def test_a_playlist_in_another_language_is_refused_too(self):
+        playlist = "https://www.youtube.com/playlist?list=PLTEST123"
+        self.run_script("--pl", playlist, "--language", "ko")
+
+        result = self.run_script("--pl", playlist, "--language", "es", expect=2)
+
+        self.assertIn("--force", result.stderr)
+
+    def test_a_forced_switch_does_not_reuse_a_transcript_saved_in_the_other_language(self):
+        urls = self.write_urls("missing")
+        self.run_script(urls, "--language", "ko", "--macwhisper", "always")
+
+        self.run_script(urls, "--language", "es", "--macwhisper", "never", "--force", expect=1)
+
+        self.assertEqual(self.report("missing")["sources"]["macwhisper"]["status"], "skipped")
+
+    def test_the_same_language_under_another_code_does_reuse_a_saved_transcript(self):
+        urls = self.write_urls("missing")
+        self.run_script(urls, "--language", "es", "--macwhisper", "always")
+
+        self.run_script(urls, "--language", "es-mx", "--macwhisper", "never")
+
+        self.assertEqual(self.report("missing")["sources"]["macwhisper"]["status"], "complete")
+        self.assertEqual(len(self.calls("mw")), 1)
+
+    def test_a_limit_skips_what_a_separate_variants_own_folder_already_has(self):
+        self.write_config(languages={"separate_variants": "zh"})
+        urls = self.write_urls("both", "missing")
+
+        self.run_script(urls, "--language", "zh-hans", "--limit", "1")
+        self.run_script(urls, "--language", "zh-hans", "--limit", "1")
+
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 2)  # each one only once
+        self.assertEqual(
+            sorted(f.name.split("__", 1)[1] for f in self.out.iterdir()),
+            ["both__zh-hans", "missing__zh-hans"],
+        )
+
+    def test_a_bulk_batch_in_a_separate_variant_gets_its_own_folder(self):
+        self.write_config(languages={"separate_variants": "zh"})
+        urls = self.write_urls("both")
+
+        self.run_script(urls, "--layout", "bulk", "--language", "zh-hans", "--batch-name", "Mix")
+        self.run_script(urls, "--layout", "bulk", "--language", "zh-hant", "--batch-name", "Mix")
+        self.run_script(urls, "--layout", "bulk", "--language", "es", "--batch-name", "Mix")
+
+        self.assertEqual(
+            sorted(f.name for f in self.out.iterdir()), ["Mix", "Mix__zh-hans", "Mix__zh-hant"]
+        )
+
+    def test_both_works_for_automatic_captions_too(self):
+        self.with_info(subtitles={}, automatic_captions={"es": VTT, "es-orig": VTT})
+        self.write_config(languages__es={"save_both": "yes", "prefer_original": "no"})
+
+        self.run_script(self.write_urls("both"), "--language", "es")
+
+        extras = self.extras()
+        self.assertEqual((extras / "auto.track").read_text(), "es")
+        self.assertTrue((extras / "auto.es-orig.srt").is_file())
+
+    def test_a_kept_extra_track_that_fails_to_download_does_not_fail_the_episode(self):
+        self.with_info(subtitles={"es-mx": VTT, "es-es": VTT}, language="es-es")
+        self.env["FAKE_CAPTION_FAIL"] = "es-es"
+        self.write_config(
+            languages__es={
+                "caption_variants": "\n    es-mx",
+                "prefer_original": "no",
+                "save_both": "yes",
+            }
+        )
+
+        result = self.run_script(self.write_urls("both"), "--language", "es")
+
+        self.assertIn("Could not save the es-es captions", result.stderr)
+        self.assertEqual(self.report("both")["status"], "complete")
+
+    def test_without_the_original_known_both_still_saves_only_the_chosen_track(self):
+        self.with_info(subtitles={"es-mx": VTT, "es-es": VTT})
+        self.write_config(languages__es={"save_both": "yes"})
+
+        self.run_script(self.write_urls("both"), "--language", "es")
+
+        saved = sorted(p.name for p in self.extras().glob("manual*"))
+        self.assertEqual(saved, ["manual.srt", "manual.track"])
+

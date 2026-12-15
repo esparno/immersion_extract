@@ -204,6 +204,7 @@ def resolve_profile(code: str, settings: LanguageSettings | None = None) -> Lang
     ValueError for settings that don't make sense together.
     """
     settings = settings or LanguageSettings()
+    code = code.lower()
     base = base_language(code)
     own = [settings.by_code[key] for key in dict.fromkeys((code, base)) if key in settings.by_code]
     sections = [*own, settings.shared]

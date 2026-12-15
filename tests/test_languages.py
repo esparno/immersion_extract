@@ -137,6 +137,287 @@ class ProfileTests(unittest.TestCase):
             self.profile("[languages]\ntarget_seconds = 9\nmax_seconds = 4\n", "fr")
 
 
+class PrecedenceTests(unittest.TestCase):
+    """Each setting is looked up the same way: built in, then [languages], then the language's
+    section, then the section of its regional code. Every case below is one such combination."""
+
+    def profile(self, config, code):
+        return languages.resolve_profile(code, load(config).languages)
+
+    def check(self, cases, read):
+        """Each case is (config text, language code, expected value of the setting)."""
+        for config, code, expected in cases:
+            with self.subTest(config=config, code=code):
+                self.assertEqual(read(self.profile(config, code)), expected)
+
+    def test_max_chars_by_level(self):
+        cases = [
+            ("", "fr", 120),  # nothing set: the general limit
+            ("", "es", 120),
+            ("", "ko", 90),  # built in for Korean
+            ("[languages]\nmax_chars = 100\n", "fr", 100),  # shared
+            ("[languages]\nmax_chars = 100\n", "es-mx", 100),
+            ("[languages]\nmax_chars = 100\n[languages.es]\nmax_chars = 110\n", "es", 110),
+            ("[languages]\nmax_chars = 100\n[languages.es]\nmax_chars = 110\n", "fr", 100),
+            ("[languages]\nmax_chars = 100\n[languages.es]\nmax_chars = 110\n", "es-mx", 110),
+            ("[languages.pt]\nmax_chars = 80\n", "pt", 80),
+            ("[languages.pt]\nmax_chars = 80\n", "pt-br", 80),  # a region uses its language's
+            ("[languages.pt]\nmax_chars = 80\n", "fr", 120),
+            ("[languages.pt-br]\nmax_chars = 70\n", "pt", 120),  # but not the other way round
+            ("[languages.pt-br]\nmax_chars = 70\n", "pt-br", 70),
+            ("[languages.pt-br]\nmax_chars = 70\n", "pt-pt", 120),  # nor a different region
+            ("[languages.pt]\nmax_chars = 80\n[languages.pt-br]\nmax_chars = 70\n", "pt-br", 70),
+            ("[languages.pt]\nmax_chars = 80\n[languages.pt-br]\nmax_chars = 70\n", "pt-pt", 80),
+            ("[languages.ko]\nmax_chars = 60\n", "ko", 60),  # replaces Korean's built in
+            ("[languages.ko]\nmax_chars = 60\n", "es", 120),
+            ("[languages.PT-BR]\nmax_chars = 70\n", "pt-br", 70),  # capitals in a section name
+        ]
+        self.check(cases, lambda profile: profile.max_chars)
+
+    def test_the_two_durations_by_level(self):
+        both = "[languages]\ntarget_seconds = 4\nmax_seconds = 6\n"
+        cases = [
+            ("", "fr", (5000, 8000)),
+            ("", "ko", (5000, 8000)),
+            (both, "fr", (4000, 6000)),
+            (both + "[languages.ja]\nmax_seconds = 7.5\n", "ja", (4000, 7500)),
+            (both + "[languages.ja]\nmax_seconds = 7.5\n", "fr", (4000, 6000)),
+            (both + "[languages.ja]\ntarget_seconds = 3\n", "ja", (3000, 6000)),
+            ("[languages.ja]\ntarget_seconds = 3\nmax_seconds = 4\n", "ja", (3000, 4000)),
+            ("[languages.ja]\ntarget_seconds = 3\nmax_seconds = 4\n", "ko", (5000, 8000)),
+        ]
+        self.check(cases, lambda profile: (profile.target_ms, profile.max_ms))
+
+    def test_a_maximum_below_the_target_is_refused_however_the_two_are_set(self):
+        for config, code in (
+            ("[languages]\ntarget_seconds = 9\n", "fr"),  # the built-in maximum is 8
+            ("[languages]\nmax_seconds = 3\n", "fr"),  # the built-in target is 5
+            ("[languages]\nmax_seconds = 6\n[languages.fr]\ntarget_seconds = 7\n", "fr"),
+            ("[languages.fr]\nmax_seconds = 2\n", "fr-ca"),
+        ):
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                self.profile(config, code)
+
+    def test_prefer_original_and_save_both_by_level(self):
+        cases = [
+            ("", "es", (True, False)),  # the defaults
+            ("[languages]\nprefer_original = no\n", "es", (False, False)),
+            ("[languages]\nsave_both = yes\n", "es", (True, True)),
+            (
+                (
+                    "[languages]\n"
+                    "prefer_original = no\n"
+                    "[languages.es]\n"
+                    "prefer_original = yes\n"
+                ),
+                "es",
+                (True, False),
+            ),
+            (
+                (
+                    "[languages]\n"
+                    "prefer_original = no\n"
+                    "[languages.es]\n"
+                    "prefer_original = yes\n"
+                ),
+                "ko",
+                (False, False),
+            ),
+            (
+                (
+                    "[languages]\n"
+                    "save_both = yes\n"
+                    "[languages.es]\n"
+                    "save_both = no\n"
+                ),
+                "es-mx",
+                (True, False),
+            ),
+            (
+                (
+                    "[languages.pt]\n"
+                    "save_both = yes\n"
+                    "[languages.pt-br]\n"
+                    "save_both = no\n"
+                ),
+                "pt-br",
+                (True, False),
+            ),
+            (
+                (
+                    "[languages.pt]\n"
+                    "save_both = yes\n"
+                    "[languages.pt-br]\n"
+                    "save_both = no\n"
+                ),
+                "pt",
+                (True, True),
+            ),
+            (
+                (
+                    "[languages.pt]\n"
+                    "save_both = yes\n"
+                    "[languages.pt-br]\n"
+                    "save_both = no\n"
+                ),
+                "pt-pt",
+                (True, True),
+            ),
+            ("[languages]\nprefer_original = TRUE\n", "fr", (True, False)),  # true/false work too
+        ]
+        self.check(cases, lambda profile: (profile.prefer_original, profile.save_both))
+
+    def test_marker_lists_are_added_together_shared_first_without_repeats(self):
+        shared = "[languages]\nremove_markers =\n    [music]\n    [applause]\n"
+        spanish = "[languages.es]\nremove_markers =\n    [música]\n"
+        repeat = "[languages.es]\nremove_markers =\n    [MUSIC]\n"
+        portuguese = (
+            "[languages.pt]\nremove_markers =\n    [música]\n"
+            "[languages.pt-br]\nremove_markers =\n    [aplausos]\n"
+        )
+        general = {"[music]", "[applause]"}
+        cases = [
+            ("", "es", frozenset()),
+            (shared, "fr", general),
+            (shared + spanish, "es", general | {"[música]"}),
+            (shared + spanish, "fr", general),
+            (shared + spanish, "es-mx", general | {"[música]"}),
+            (shared + repeat, "es", general),  # a repeat adds nothing
+            (shared + portuguese, "pt-br", general | {"[música]", "[aplausos]"}),
+            (shared + portuguese, "pt-pt", general | {"[música]"}),
+            (spanish, "ko", frozenset()),
+            ("[languages]\nremove_markers =\n", "es", frozenset()),  # an empty list is allowed
+        ]
+        self.check(cases, lambda profile: profile.cleanup.markers)
+
+    def test_marker_lists_apply_in_the_order_written_and_has_markers_follows_them(self):
+        french = "[languages.fr]\nremove_markers =\n    [c]\n"
+        config = "[languages]\nremove_markers =\n    [b]\n    [a]\n" + french
+
+        self.assertTrue(self.profile(config, "fr").has_markers)
+        self.assertTrue(self.profile(config, "es").has_markers)
+        self.assertFalse(self.profile("", "fr").has_markers)
+        self.assertFalse(self.profile(french, "es").has_markers)
+
+    def test_speaker_labels_are_added_together_the_same_way(self):
+        shared = "[languages]\nspeaker_labels = speaker\n"
+        spanish = "[languages.es]\nspeaker_labels = hablante, locutor\n"
+        cases = [
+            (shared + spanish, "es", ("Hablante 1: hola", True)),
+            (shared + spanish, "es", ("Speaker 1: hola", True)),
+            (shared + spanish, "es-mx", ("Locutor B: hola", True)),
+            (shared + spanish, "fr", ("Hablante 1: hola", False)),
+            (shared + spanish, "fr", ("Speaker 1: hello", True)),
+            (spanish, "es", ("Speaker 1: hello", False)),
+            ("", "es", ("Speaker 1: hello", False)),
+            (shared + "[languages.ko]\nspeaker_labels = 화자\n", "ko", ("화자 1: 안녕", True)),
+        ]
+        for config, code, (text, removed) in cases:
+            with self.subTest(config=config, code=code, text=text):
+                cleanup = self.profile(config, code).cleanup
+                self.assertEqual(subtitles.prepare_text(text, cleanup) != text, removed)
+
+    def test_caption_variants_come_from_the_most_specific_section_only(self):
+        both_levels = (
+            "[languages.es]\ncaption_variants =\n    es-mx\n"
+            "[languages.es-ar]\ncaption_variants =\n    es-ar\n"
+        )
+        cases = [
+            ("", "es", ()),
+            (
+                (
+                    "[languages.es]\n"
+                    "caption_variants =\n"
+                    "    es-mx\n"
+                    "    es-419\n"
+                ),
+                "es",
+                ("es-mx", "es-419"),
+            ),
+            (
+                (
+                    "[languages.es]\n"
+                    "caption_variants =\n"
+                    "    es-mx\n"
+                    "    es-419\n"
+                ),
+                "es-ar",
+                ("es-mx", "es-419"),
+            ),
+            ("[languages.es]\ncaption_variants =\n    es-mx\n    es-419\n", "ko", ()),
+            (both_levels, "es-ar", ("es-ar",)),  # replaces the language's list, not added to it
+            (both_levels, "es-mx", ("es-mx",)),
+            ("[languages.es]\ncaption_variants =\n    ES-MX\n", "es", ("es-mx",)),
+        ]
+        self.check(cases, lambda profile: profile.caption_variants)
+
+    def test_the_codes_for_youtube_and_macwhisper_by_level(self):
+        cases = [
+            ("", "ko", ("ko", "ko")),
+            ("", "pt-br", ("pt-br", "pt")),  # YouTube gets the whole code, MacWhisper the language
+            ("", "zh-Hans", ("zh-hans", "zh")),
+            ("", "yue", ("yue", "yue")),
+            ("[languages.pt]\nmacwhisper_code = por\n", "pt", ("pt", "por")),
+            ("[languages.pt]\nmacwhisper_code = por\n", "pt-br", ("pt-br", "por")),  # inherited
+            ("[languages.pt]\nyoutube_code = pt-PT\n", "pt-br", ("pt-pt", "pt")),
+            (
+                "[languages.pt]\nmacwhisper_code = por\n[languages.pt-br]\nmacwhisper_code = pt\n",
+                "pt-br",
+                ("pt-br", "pt"),
+            ),
+            (
+                "[languages.pt]\nmacwhisper_code = por\n[languages.pt-br]\nmacwhisper_code = pt\n",
+                "pt-pt",
+                ("pt-pt", "por"),
+            ),
+            ("[languages.pt]\nmacwhisper_code = por\n", "es", ("es", "es")),
+        ]
+        self.check(cases, lambda profile: (profile.youtube_code, profile.macwhisper_code))
+
+    def test_no_space_languages_by_level(self):
+        cases = [
+            ("", "ja", True),  # no list, no rule
+            ("[languages]\nno_space_languages = ja\n", "ja", False),
+            ("[languages]\nno_space_languages = ja\n", "ko", True),
+            ("[languages]\nno_space_languages = ja, zh, th\n", "zh-Hant", False),
+            ("[languages]\nno_space_languages = JA ,  zh\n", "ja", False),  # tidied
+            ("[languages]\nno_space_languages = ja\n    zh\n", "zh", False),  # on separate lines
+            ("[languages]\nno_space_languages =\n", "ja", True),  # an empty list means none
+        ]
+        self.check(cases, lambda profile: profile.join_with_space)
+
+    def test_separate_variants_by_level(self):
+        cases = [
+            ("", "zh", False),
+            ("[languages]\nseparate_variants = zh, sr\n", "zh-hans", True),
+            ("[languages]\nseparate_variants = zh, sr\n", "zh", True),
+            ("[languages]\nseparate_variants = zh, sr\n", "sr-latn", True),
+            ("[languages]\nseparate_variants = zh, sr\n", "pt-br", False),
+            ("[languages]\nseparate_variants =\n", "zh-hans", False),
+        ]
+        self.check(cases, lambda profile: profile.separate)
+
+    def test_one_language_can_set_everything_at_once(self):
+        config = (
+            "[languages]\nmax_chars = 100\nremove_markers =\n    [music]\nprefer_original = no\n"
+            "no_space_languages = ja\n"
+            "[languages.ja]\nmax_chars = 70\nmax_seconds = 7\nremove_markers =\n    [音楽]\n"
+            "speaker_labels = 話者\nprefer_original = yes\nsave_both = yes\n"
+        )
+
+        japanese = self.profile(config, "ja")
+        french = self.profile(config, "fr")
+
+        self.assertEqual((japanese.max_chars, japanese.max_ms), (70, 7000))
+        self.assertEqual(japanese.cleanup.markers, {"[music]", "[音楽]"})
+        self.assertEqual((japanese.prefer_original, japanese.save_both), (True, True))
+        self.assertFalse(japanese.join_with_space)
+        self.assertEqual((french.max_chars, french.max_ms), (100, 8000))
+        self.assertEqual(french.cleanup.markers, {"[music]"})
+        self.assertEqual((french.prefer_original, french.save_both), (False, False))
+        self.assertTrue(french.join_with_space)
+
+
 class ConfigTests(unittest.TestCase):
     def test_the_default_language_is_read_and_tidied(self):
         self.assertEqual(load("[output]\nlanguage = ES\n").language, "es")
@@ -215,6 +496,25 @@ class NoSpaceGroupingTests(unittest.TestCase):
 
         self.assertTrue(any("space-delimited" in w for w in with_count["warnings"]))
         self.assertEqual(without["warnings"], [])
+
+
+class TranscriptWiringTests(unittest.TestCase):
+    """The language reaches the quality check through the transcripts an episode collects."""
+
+    def long_transcript(self):
+        return [cue(i, i + 1, f"word{i}") for i in range(7000)]
+
+    def test_the_word_count_warning_follows_the_language(self):
+        from lingq_videos.episode import Transcripts
+
+        for code, warned in (("es", True), ("ko", True), ("ja", False), ("zh-Hans", False)):
+            with self.subTest(code=code):
+                found = Transcripts(None, {}, profile_for(code))
+                found.add("manual", self.long_transcript())
+                has_warning = any(
+                    "space-delimited" in w for w in found.sources["manual"]["qa"]["warnings"]
+                )
+                self.assertEqual(has_warning, warned)
 
 
 class SentenceEndTests(unittest.TestCase):

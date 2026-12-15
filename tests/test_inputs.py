@@ -20,6 +20,7 @@ from lingq_videos import (
     errors,
     files,
     grouping,
+    languages,
     macwhisper,
     names as naming,
     runs,
@@ -28,6 +29,17 @@ from lingq_videos import (
     tools,
     youtube,
 )
+
+
+def options_for(language, config):
+    """Options for a language, with the language settings in some config.ini text."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "config.ini"
+        path.write_text(config, encoding="utf-8")
+        profile = languages.resolve_profile(language, settings.load_settings(path).languages)
+    return settings.Options(
+        language, [], False, None, "never", ("manual",), "srt", "bulk", profile=profile
+    )
 
 
 class TempDirTestCase(unittest.TestCase):
@@ -182,6 +194,41 @@ class SavedStateTests(TempDirTestCase):
 
         with self.assertRaises(errors.WorkflowError):
             runs.choose_episode_stem("abc", "Title", names)
+
+    def test_codes_for_the_same_language_do_not_conflict(self):
+        for saved, wanted in (("es", "es-MX"), ("es-419", "es"), ("pt-br", "pt-PT"), ("ko", "KO")):
+            with self.subTest(saved=saved, wanted=wanted):
+                runs.check_language({"language": saved}, wanted, self.dir)
+
+    def test_a_different_language_conflicts_unless_forced(self):
+        saved = {"language": "ko"}
+
+        with self.assertRaisesRegex(errors.WorkflowError, "--force"):
+            runs.check_language(saved, "es", self.dir)
+        with self.assertRaisesRegex(errors.WorkflowError, "different --output-dir"):
+            runs.check_language(saved, "es-mx", self.dir)
+        with patch("builtins.print") as printed:
+            runs.check_language(saved, "es", self.dir, force=True)  # no error
+        self.assertIn("Switching", printed.call_args.args[0])
+        with patch("builtins.print") as printed:
+            runs.check_language(saved, "ko-kr", self.dir, force=True)  # same language: no message
+        printed.assert_not_called()
+        runs.check_language({}, "es", self.dir)  # a new folder has no language yet
+
+    def test_already_processed_counts_the_same_language_under_another_code(self):
+        done = {"status": "complete", "language": "es"}
+
+        self.assertTrue(runs.already_processed(done, "es-MX"))
+        self.assertTrue(runs.already_processed({**done, "language": "es-419"}, "es"))
+        self.assertFalse(runs.already_processed(done, "ko"))
+        self.assertFalse(runs.already_processed({"status": "complete"}, "es"))
+
+    def test_a_variant_kept_separate_has_its_code_at_the_end_of_its_folder_name(self):
+        separate = options_for("zh-hans", "[languages]\nseparate_variants = zh\n")
+        together = options_for("pt-br", "[languages]\nseparate_variants = zh\n")
+
+        self.assertEqual(runs.folder_suffix(separate), "__zh-hans")
+        self.assertEqual(runs.folder_suffix(together), "")
 
     def test_language_and_old_layout_checks(self):
         runs.check_language({}, "ko", self.dir)
