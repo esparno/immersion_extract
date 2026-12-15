@@ -207,11 +207,14 @@ class PlanTests(unittest.TestCase):
             "Diplomacia y derechos humanos",
             "a2": "Archivo General de los Feminismos en México: documentos históricos. "
             "El sufragio femenino en el Congreso",
-            "b1": "Podcast de Historia y Cultura de México y el Mundo | La conquista de Tenochtitlan",
-            "b2": "Podcast de Historia y Cultura de México y el Mundo | El virreinato de la Nueva España",
+            "b1": "Podcast de Historia y Cultura de México y el Mundo | "
+            "La conquista de Tenochtitlan",
+            "b2": "Podcast de Historia y Cultura de México y el Mundo | "
+            "El virreinato de la Nueva España",
             "c1": "Homenaje a las mujeres de El Colegio de México por Rocío Ramírez Gil",
             "c2": "Homenaje a las mujeres de El Colegio de México por Flora Botton Beja",
-            "d": "Una entrevista suelta con un título larguísimo que no se parece a ningún otro de la lista",
+            "d": "Una entrevista suelta con un título larguísimo que no se parece a "
+            "ningún otro de la lista",
             "e": "Corto",
         }
 

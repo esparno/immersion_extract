@@ -65,7 +65,9 @@ class RenamingTests(unittest.TestCase):
         self.assertEqual(self.stems(".mp3"), self.stems(".srt"))
         self.assertEqual(self.stems(".mp3"), set(self.names.values()))
         self.assertEqual(len(self.stems(".mp3")), 3)
-        self.assertTrue(all(naming.byte_size(s) <= naming.MAX_NAME_BYTES for s in self.stems(".mp3")))
+        self.assertTrue(
+            all(naming.byte_size(s) <= naming.MAX_NAME_BYTES for s in self.stems(".mp3"))
+        )
         # What differs between them is kept, which names made one at a time would have cut off.
         self.assertTrue(any(s.endswith("Rocío Ramírez Gil") for s in self.stems(".mp3")))
         self.assertTrue(any(s.endswith("Flora Botton Beja") for s in self.stems(".mp3")))
