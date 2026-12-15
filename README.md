@@ -101,12 +101,10 @@ Replace `PLAYLIST_ID` with a real playlist ID. The script processes accessible, 
 
 ### Process individual videos
 
-Create a local `youtube_urls.txt` beside `lingq_videos.py` with one YouTube video URL per line.
+Copy the example list, then add one YouTube video URL per line:
 
-```text
-# Replace these placeholders with real video IDs.
-https://www.youtube.com/watch?v=VIDEO_ID_1
-https://www.youtube.com/watch?v=VIDEO_ID_2
+```bash
+cp youtube_urls.example.txt youtube_urls.txt
 ```
 
 Blank lines and lines beginning with `#` are ignored. Duplicate URL strings are skipped. A video URL containing `&list=...` still processes just that video in URL-list mode.
