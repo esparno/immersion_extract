@@ -204,62 +204,32 @@ class PrecedenceTests(unittest.TestCase):
             ("[languages]\nprefer_original = no\n", "es", (False, False)),
             ("[languages]\nsave_both = yes\n", "es", (True, True)),
             (
-                (
-                    "[languages]\n"
-                    "prefer_original = no\n"
-                    "[languages.es]\n"
-                    "prefer_original = yes\n"
-                ),
+                ("[languages]\nprefer_original = no\n[languages.es]\nprefer_original = yes\n"),
                 "es",
                 (True, False),
             ),
             (
-                (
-                    "[languages]\n"
-                    "prefer_original = no\n"
-                    "[languages.es]\n"
-                    "prefer_original = yes\n"
-                ),
+                ("[languages]\nprefer_original = no\n[languages.es]\nprefer_original = yes\n"),
                 "ko",
                 (False, False),
             ),
             (
-                (
-                    "[languages]\n"
-                    "save_both = yes\n"
-                    "[languages.es]\n"
-                    "save_both = no\n"
-                ),
+                ("[languages]\nsave_both = yes\n[languages.es]\nsave_both = no\n"),
                 "es-mx",
                 (True, False),
             ),
             (
-                (
-                    "[languages.pt]\n"
-                    "save_both = yes\n"
-                    "[languages.pt-br]\n"
-                    "save_both = no\n"
-                ),
+                ("[languages.pt]\nsave_both = yes\n[languages.pt-br]\nsave_both = no\n"),
                 "pt-br",
                 (True, False),
             ),
             (
-                (
-                    "[languages.pt]\n"
-                    "save_both = yes\n"
-                    "[languages.pt-br]\n"
-                    "save_both = no\n"
-                ),
+                ("[languages.pt]\nsave_both = yes\n[languages.pt-br]\nsave_both = no\n"),
                 "pt",
                 (True, True),
             ),
             (
-                (
-                    "[languages.pt]\n"
-                    "save_both = yes\n"
-                    "[languages.pt-br]\n"
-                    "save_both = no\n"
-                ),
+                ("[languages.pt]\nsave_both = yes\n[languages.pt-br]\nsave_both = no\n"),
                 "pt-pt",
                 (True, True),
             ),
@@ -325,22 +295,12 @@ class PrecedenceTests(unittest.TestCase):
         cases = [
             ("", "es", ()),
             (
-                (
-                    "[languages.es]\n"
-                    "caption_variants =\n"
-                    "    es-mx\n"
-                    "    es-419\n"
-                ),
+                ("[languages.es]\ncaption_variants =\n    es-mx\n    es-419\n"),
                 "es",
                 ("es-mx", "es-419"),
             ),
             (
-                (
-                    "[languages.es]\n"
-                    "caption_variants =\n"
-                    "    es-mx\n"
-                    "    es-419\n"
-                ),
+                ("[languages.es]\ncaption_variants =\n    es-mx\n    es-419\n"),
                 "es-ar",
                 ("es-mx", "es-419"),
             ),
@@ -535,7 +495,9 @@ class CaptionChoiceTests(unittest.TestCase):
     def test_the_preferred_variants_are_tried_in_order_then_any_other(self):
         profile = self.profile("")
 
-        pick = lambda *codes: youtube.select_subtitle(self.manual(*codes), profile, "manual")
+        def pick(*codes):
+            return youtube.select_subtitle(self.manual(*codes), profile, "manual")
+
         self.assertEqual(pick("es-es", "es-419", "es-mx"), "es-mx")
         self.assertEqual(pick("es-es", "es-419"), "es-419")
         self.assertEqual(pick("es-es", "es-ar"), "es-es")  # anything in Spanish is better than none
@@ -545,7 +507,9 @@ class CaptionChoiceTests(unittest.TestCase):
     def test_a_language_code_with_a_region_prefers_that_region_then_the_rest(self):
         profile = languages.resolve_profile("es-mx")
 
-        pick = lambda *codes: youtube.select_subtitle(self.manual(*codes), profile, "manual")
+        def pick(*codes):
+            return youtube.select_subtitle(self.manual(*codes), profile, "manual")
+
         self.assertEqual(pick("es", "es-es", "es-mx"), "es-mx")
         self.assertEqual(pick("es", "es-es"), "es")
 

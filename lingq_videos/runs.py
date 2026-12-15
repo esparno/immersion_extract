@@ -37,9 +37,7 @@ OLD_VIDEO_MARKERS = ("youtube_url.txt",)
 OLD_PLAYLIST_MARKERS = ("Reports/_playlist_config.json", "Reports/_playlist_report.json")
 
 
-def check_language(
-    saved: dict[str, Any], language: str, folder: Path, force: bool = False
-) -> None:
+def check_language(saved: dict[str, Any], language: str, folder: Path, force: bool = False) -> None:
     """Stop before mixing two languages in one folder, unless --force says to switch.
 
     Codes for the same language, such as "es" and "es-mx", don't count as different.

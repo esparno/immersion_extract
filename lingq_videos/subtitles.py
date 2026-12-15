@@ -81,9 +81,7 @@ def prepare_text(raw_text: str, cleanup: Cleanup = NO_CLEANUP) -> str:
     return " ".join(lines)
 
 
-def parse_srt(
-    source: str, *, repair: bool = False, cleanup: Cleanup = NO_CLEANUP
-) -> list[Cue]:
+def parse_srt(source: str, *, repair: bool = False, cleanup: Cleanup = NO_CLEANUP) -> list[Cue]:
     """Read SRT text into cues, optionally repairing speech recognition timing glitches."""
     cues = []
     source = source.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")

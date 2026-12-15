@@ -939,4 +939,3 @@ class LanguageRunTests(SingleVideoTestCase):
 
         saved = sorted(p.name for p in self.extras().glob("manual*"))
         self.assertEqual(saved, ["manual.srt", "manual.track"])
-

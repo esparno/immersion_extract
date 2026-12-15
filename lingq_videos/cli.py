@@ -211,10 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.playlist:
             return process_playlist(args.playlist, base_dir, options)
         auth = "disabled" if args.no_browser_cookies else f"browser: {args.browser}"
-        print(
-            f"Found {len(urls)} URLs | language={language} | "
-            f"folder={base_dir} | cookies={auth}"
-        )
+        print(f"Found {len(urls)} URLs | language={language} | folder={base_dir} | cookies={auth}")
         if layout == "bulk":
             return process_url_batch(urls, base_dir, options, args.batch_name)
         return process_url_list(urls, base_dir, options)
