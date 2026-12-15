@@ -1,8 +1,20 @@
-#!/bin/zsh
+#!/usr/bin/env bash
 # Run: ./run_lingq_videos.sh [--language es] [other options]
 # Playlist: ./run_lingq_videos.sh --playlist "https://www.youtube.com/playlist?list=..."
 # Defaults to youtube_urls.txt in this folder; an optional file path overrides it.
 set -e
-SCRIPT_DIR="${0:A:h}"
+
+# Find this folder even when the script is run through a symbolic link.
+SOURCE="$0"
+while [ -h "$SOURCE" ]; do
+  DIR="$(cd -P -- "$(dirname -- "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  case "$SOURCE" in
+    /*) ;;
+    *) SOURCE="$DIR/$SOURCE" ;;
+  esac
+done
+SCRIPT_DIR="$(cd -P -- "$(dirname -- "$SOURCE")" && pwd)"
+
 export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
-exec /usr/bin/env python3 -m lingq_videos "$@"
+/usr/bin/env python3 -m lingq_videos "$@"

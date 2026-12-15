@@ -34,6 +34,7 @@ class FakeToolsTestCase(unittest.TestCase):
         shutil.copytree(
             PACKAGE, self.script_dir / "lingq_videos", ignore=shutil.ignore_patterns("__pycache__")
         )
+        shutil.copy2(ROOT / "run_lingq_videos.sh", self.script_dir)
         self.command = [sys.executable, "-m", "lingq_videos"]
 
         bin_dir = self.root / "bin"
@@ -56,6 +57,18 @@ class FakeToolsTestCase(unittest.TestCase):
             capture_output=True,
             text=True,
             cwd=self.script_dir,
+            env=self.env,
+        )
+        self.assertEqual(result.returncode, expect, f"{result.stdout}\n{result.stderr}")
+        return result
+
+    def run_launcher(self, launcher, *args, expect=0):
+        """Run a launcher script from outside the project folder; return the process."""
+        result = subprocess.run(
+            [str(launcher), *map(str, args)],
+            capture_output=True,
+            text=True,
+            cwd=self.root,
             env=self.env,
         )
         self.assertEqual(result.returncode, expect, f"{result.stdout}\n{result.stderr}")

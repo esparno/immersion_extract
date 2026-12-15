@@ -34,7 +34,7 @@ Import the MP3 and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's fo
 
 | Dependency | Purpose |
 | --- | --- |
-| macOS and zsh | Platform and shell launcher |
+| macOS | Platform. The launcher script works in bash or zsh |
 | Python 3.10+ | Main script; standard library only, no pip requirements for this project |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | YouTube metadata, audio and captions |
 | [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`) | Audio/subtitle conversion and audio duration checks |
