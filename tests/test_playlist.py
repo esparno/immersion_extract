@@ -186,6 +186,33 @@ class PlaylistTests(FakeToolsTestCase):
         self.assertIn("not available in the free version", result.stderr)
         self.assertEqual(len(self.calls("mw")), 1)
 
+    def test_reversed_playlist_is_processed_last_to_first_with_the_list_in_order(self):
+        self.write_config(order={"reverse_playlist": "yes"})
+
+        self.run_script("--pl", PLAYLIST_URL)
+
+        audio = [call[-1].rsplit("=", 1)[1] for call in self.calls("yt-dlp", "--extract-audio")]
+        self.assertEqual(audio, ["missing", "auto", "both"])
+        listed = (self.playlist_folder() / "episodes.txt").read_text(encoding="utf-8")
+        self.assertEqual(
+            [line.rsplit("=", 1)[1] for line in listed.splitlines() if line.startswith("URL:")],
+            ["both", "auto", "missing"],
+        )
+        self.assertEqual(len(self.bulk_names()), 6)
+
+    def test_reverse_option_and_no_reverse_override_the_config(self):
+        self.run_script("--pl", PLAYLIST_URL, "--reverse")
+        reversed_order = [c[-1].rsplit("=", 1)[1] for c in self.calls("yt-dlp", "--extract-audio")]
+
+        self.write_config(order={"reverse_playlist": "yes"})
+        self.out = self.root / "normal"
+        self.log.unlink()
+        self.run_script("--pl", PLAYLIST_URL, "--no-reverse")
+        normal_order = [c[-1].rsplit("=", 1)[1] for c in self.calls("yt-dlp", "--extract-audio")]
+
+        self.assertEqual(reversed_order, ["missing", "auto", "both"])
+        self.assertEqual(normal_order, ["both", "auto", "missing"])
+
     def test_episodes_using_automatic_captions_are_listed(self):
         self.run_script("--pl", PLAYLIST_URL, "--macwhisper", "never", expect=1)
 

@@ -498,5 +498,60 @@ class LimitTests(SingleVideoTestCase):
         self.assertEqual(self.downloads(), 2)
 
 
+class OrderTests(SingleVideoTestCase):
+    def processed_order(self):
+        """The videos whose audio was downloaded, in the order they were processed."""
+        return [call[-1].rsplit("=", 1)[1] for call in self.calls("yt-dlp", "--extract-audio")]
+
+    def test_videos_are_processed_in_list_order_unless_reversed(self):
+        urls = self.write_urls("both", "manual", "auto")
+
+        self.run_script(urls)
+        self.assertEqual(self.processed_order(), ["both", "manual", "auto"])
+
+        self.out = self.root / "reversed"
+        self.log.unlink()
+        self.run_script(urls, "--reverse")
+        self.assertEqual(self.processed_order(), ["auto", "manual", "both"])
+
+    def test_config_setting_and_the_option_that_overrides_it(self):
+        urls = self.write_urls("both", "manual")
+        self.write_config(order={"reverse_urls": "yes"})
+
+        self.run_script(urls)
+        self.assertEqual(self.processed_order(), ["manual", "both"])
+
+        self.out = self.root / "normal"
+        self.log.unlink()
+        self.run_script(urls, "--no-reverse")
+        self.assertEqual(self.processed_order(), ["both", "manual"])
+
+    def test_the_playlist_setting_does_not_reverse_url_lists(self):
+        self.write_config(order={"reverse_playlist": "yes"})
+
+        self.run_script(self.write_urls("both", "manual"))
+
+        self.assertEqual(self.processed_order(), ["both", "manual"])
+
+    def test_a_limit_counts_from_the_end_when_reversed(self):
+        urls = self.write_urls("both", "manual", "auto")
+
+        self.run_script(urls, "--reverse", "--limit", "1")
+        self.run_script(urls, "--reverse", "--limit", "1")
+
+        self.assertEqual(self.processed_order(), ["auto", "manual"])
+
+    def test_the_bulk_list_stays_in_list_order(self):
+        self.run_script(self.write_urls("both", "manual"), "--layout", "bulk", "--reverse")
+
+        self.assertEqual(self.processed_order(), ["manual", "both"])
+        episodes = (self.out / STEM / "episodes.txt").read_text(encoding="utf-8")
+        urls = [line for line in episodes.splitlines() if line.startswith("URL:")]
+        self.assertEqual(
+            urls,
+            ["URL: https://youtube.com/watch?v=both", "URL: https://youtube.com/watch?v=manual"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

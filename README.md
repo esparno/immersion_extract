@@ -145,6 +145,7 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
 | `--model MODEL_ID` | Override the MacWhisper model | `config.ini` setting, else the app's selection |
 | `-n COUNT`, `--limit COUNT` | Process at most COUNT videos, skipping ones an earlier run already processed; `0` means no limit | `config.ini` setting, else no limit |
+| `--reverse` / `--no-reverse` | Process the videos last to first; with `--limit`, the limit counts from the end of the list | `config.ini` setting, else off |
 | `--retry` | With `--limit`, retry videos that failed or only partly worked | Off |
 | `--layout {bulk,episode}` | Organize output as one folder of pairs, or a folder per video | `config.ini` setting, else `bulk` for playlists and `episode` for URL lists |
 | `--batch-name NAME` | Folder name for a URL-list run with the bulk layout | The first video's title |
@@ -174,6 +175,9 @@ immersion-extract -l es --force
 # Do 10 videos at a time: run it again for the next 10
 immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10
 
+# Start from the end of the playlist instead: the last 10 first, then the 10 before them
+immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10 --reverse
+
 # Try the failed videos again, still 10 at a time
 immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10 --retry
 
@@ -199,6 +203,7 @@ cp config.example.ini config.ini
 | --- | --- | --- |
 | `directory` under `[output]` | Where output goes, including the folder's name | `~/Lingq_Videos` |
 | `playlist` and `urls` under `[limits]` | Most videos to process per run (see `--limit`); omit or use `0` for no limit | No limit |
+| `reverse_playlist`, `reverse_urls` under `[order]` | `yes` to process videos from the last to the first | `no` |
 | `playlist_layout`, `urls_layout` under `[output]` | `bulk` (one folder of matching MP3/SRT pairs) or `episode` (a folder per video) | `bulk` and `episode` |
 | `macwhisper` under `[transcription]` | When to transcribe (below) | `no_manual` |
 | `format` under `[transcription]` | `srt` (works without Pro) or `json` (needs Pro, detects speakers) | `srt` |
@@ -214,7 +219,7 @@ cp config.example.ini config.ini
 
 The first source in `priority` that is available becomes the episode's SRT. Leave a source out to never import it. A saved MacWhisper transcript is used under any `macwhisper` value.
 
-Command-line options override the file for a single run: `--output-dir`, `--model`, `--macwhisper`, `--layout` and `--limit`. If you change `directory`, move your existing output there, or it will be downloaded and transcribed again.
+Command-line options override the file for a single run: `--output-dir`, `--model`, `--macwhisper`, `--layout`, `--limit` and `--reverse`. If you change `directory`, move your existing output there, or it will be downloaded and transcribed again.
 
 ## Output and LingQ import
 

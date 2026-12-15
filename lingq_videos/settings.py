@@ -30,6 +30,7 @@ CONFIG_KEYS = {
     "transcription": {"macwhisper", "format"},
     "models": {"default", *LANGUAGES},
     "limits": {"playlist", "urls"},
+    "order": {"reverse_playlist", "reverse_urls"},
     "import": {"priority"},
 }
 
@@ -47,6 +48,8 @@ class Settings:
     urls_layout: str
     playlist_limit: int | None
     urls_limit: int | None
+    playlist_reverse: bool
+    urls_reverse: bool
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,7 @@ class Options:
     layout: str
     limit: int | None = None
     retry: bool = False
+    reverse: bool = False  # process the videos last to first
 
 
 def _read_values(config_file: Path) -> dict[str, str]:
@@ -103,6 +107,14 @@ def _priority(value: str | None) -> tuple[str, ...]:
     return names
 
 
+def _yes_no(values: dict[str, str], key: str) -> bool:
+    """Parse a yes/no setting, which is no when left out."""
+    value = values.get(key, "no").lower()
+    if value not in ("yes", "no", "true", "false"):
+        raise ValueError(f"{key} must be yes or no")
+    return value in ("yes", "true")
+
+
 def _limit(key: str, value: str | None) -> int | None:
     """Parse a limit; blank, 0 or negative means no limit."""
     try:
@@ -127,6 +139,8 @@ def load_settings(config_file: Path) -> Settings:
             "urls_layout": _choice(values, "urls_layout", LAYOUTS, DEFAULT_URLS_LAYOUT),
             "playlist_limit": _limit("playlist", values.get("playlist")),
             "urls_limit": _limit("urls", values.get("urls")),
+            "playlist_reverse": _yes_no(values, "reverse_playlist"),
+            "urls_reverse": _yes_no(values, "reverse_urls"),
         }
     except ValueError as exc:
         raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc

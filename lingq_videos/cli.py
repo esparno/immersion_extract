@@ -78,6 +78,12 @@ def build_parser() -> argparse.ArgumentParser:
         f"0 means no limit (default: {CONFIG_FILENAME} setting, else no limit)",
     )
     parser.add_argument(
+        "--reverse",
+        action=argparse.BooleanOptionalAction,
+        help="Process the videos last to first (--no-reverse turns off a config.ini setting). "
+        "With --limit, the limit then counts from the end of the list",
+    )
+    parser.add_argument(
         "--retry",
         action="store_true",
         help="With --limit, don't skip videos that failed or only partly worked earlier",
@@ -144,6 +150,11 @@ def main(argv: list[str] | None = None) -> int:
             else (settings.playlist_limit if args.playlist else settings.urls_limit)
         )
         limit = limit if limit and limit > 0 else None  # below 1 means no limit
+        reverse = (
+            args.reverse
+            if args.reverse is not None
+            else (settings.playlist_reverse if args.playlist else settings.urls_reverse)
+        )
         if args.batch_name and (args.playlist or layout != "bulk"):
             raise WorkflowError("--batch-name only applies to a URL list with the bulk layout")
         # Read the inputs before creating anything, so a bad file fails cleanly.
@@ -161,6 +172,7 @@ def main(argv: list[str] | None = None) -> int:
             layout=layout,
             limit=limit,
             retry=args.retry,
+            reverse=reverse,
         )
         base_dir = (args.output_dir or settings.output_dir).expanduser().resolve()
         base_dir.mkdir(parents=True, exist_ok=True)

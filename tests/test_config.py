@@ -41,6 +41,14 @@ class ConfigFileTests(unittest.TestCase):
                 loaded = self.load(f"[limits]\nplaylist = {value}\n")
                 self.assertIsNone(loaded.playlist_limit)
 
+    def test_reverse_settings(self):
+        defaults = settings.load_settings(self.config)
+        self.assertEqual((defaults.playlist_reverse, defaults.urls_reverse), (False, False))
+
+        loaded = self.load("[order]\nreverse_playlist = Yes\nreverse_urls = no\n")
+
+        self.assertEqual((loaded.playlist_reverse, loaded.urls_reverse), (True, False))
+
     def test_layout_settings(self):
         defaults = settings.load_settings(self.config)
         self.assertEqual((defaults.playlist_layout, defaults.urls_layout), ("bulk", "episode"))
@@ -87,6 +95,8 @@ class ConfigFileTests(unittest.TestCase):
             "[transcription]\nformat = docx\n",
             "[output]\nplaylist_layout = folders\n",
             "[limits]\nplaylist = ten\n",
+            "[order]\nreverse_playlist = maybe\n",
+            "[order]\nplaylist = yes\n",
             "[limits]\nurls = 2.5\n",
             "[models]\nfr = a:b\n",
         )

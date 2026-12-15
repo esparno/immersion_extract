@@ -277,7 +277,9 @@ def process_collection(
     write_episode_list(folder, episodes)
     print(f"{title} | {len(episodes)} videos | {folder}", flush=True)
     tally = Tally()
-    for index, episode in enumerate(episodes, 1):
+    # The list written for you stays in playlist order; only the processing order changes.
+    ordered = episodes[::-1] if options.reverse else episodes
+    for index, episode in enumerate(ordered, 1):
         label = f"[{index}/{len(episodes)}]"
         if options.limit:
             action = _check_limit(episode, label, folder, names, options, tally)
@@ -368,7 +370,8 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     skipped = 0
     processed = 0
     failures = []
-    for i, url in enumerate(urls, 1):
+    ordered = urls[::-1] if options.reverse else urls
+    for i, url in enumerate(ordered, 1):
         if options.limit:
             if not options.force and already_processed_url(
                 url, base_dir, options.language, options.retry
