@@ -10,7 +10,6 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
-.envrc
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
@@ -27,9 +26,6 @@ htmlcov/
 /youtube_urls.txt
 /youtube_urls.local.txt
 /config.ini
-.env
-.env.*
-!.env.example
 cookies.txt
 cookies-*.txt
 *_cookies.txt
@@ -47,7 +43,4 @@ cookies-*.txt
 *.srt
 info.txt
 episodes.txt
-*.partial.json
-*.part
-*.ytdl
 *.log

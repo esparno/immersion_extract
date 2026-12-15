@@ -8,6 +8,7 @@ FAKE_TOOL_LOG so tests can check what was run.
 Environment switches for simulating failures:
     FAKE_MANUAL_FAIL               manual caption downloads fail
     FAKE_MW_FAIL_IF_PATH_CONTAINS  transcription fails for matching audio paths
+    FAKE_HANG                      video details take 30 seconds, for testing Ctrl+C
     FAKE_METADATA_FAIL             video details fail for links containing this text
     FAKE_AUDIO_FAIL                audio downloads fail for links containing this text
     FAKE_MW_LONG                   MacWhisper returns one overlong segment
@@ -18,6 +19,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 
 VIDEO_KINDS = ("both", "manual", "auto", "missing")  # which captions a video has
 VIDEO_TITLE = "Mi Historia / 오늘의 이야기"
@@ -102,6 +104,8 @@ def yt_dlp(args):
     if "-J" in args and "--flat-playlist" not in args and failing and failing in args[-1]:
         print("ERROR: Video unavailable", file=sys.stderr)
         sys.exit(1)
+    if os.environ.get("FAKE_HANG") and "-J" in args:
+        time.sleep(30)
     if "-J" in args:
         is_playlist = "--flat-playlist" in args and "list=" in args[-1]
         print(json.dumps(PLAYLIST if is_playlist else video_metadata(args[-1])))

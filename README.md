@@ -73,7 +73,7 @@ If you install yt-dlp through another package manager, ensure the JavaScript cha
 2. Install its command-line tool (in the app, see **Settings → Advanced → Command-Line Tool**; the location may vary by version).
 3. Download the model(s) you intend to use and complete any macOS permissions prompts.
 
-Run `mw models list` to see your model IDs. To choose one per language, see [Settings](#settings); otherwise the model selected in the app is used. The default `format = srt` works without Pro; set `format = json` if you have Pro and want speaker detection. With `json` and no Pro, the run stops with an error. The example config uses `whisperkit:openai_whisper-small`, so download that model or change the line.
+Run `mw models list` to see your model IDs. To choose one per language, see [Settings](#settings); otherwise the model selected in the app is used. The default `format = srt` works without Pro; set `format = json` if you have Pro and want speaker detection. With `json` and no Pro, the run stops with an error. The example config suggests `whisperkit:openai_whisper-small`. MacWhisper doesn't publish which models are free, so check that it works with your version, or change the line.
 
 ### 4. Verify your installation
 

@@ -1,7 +1,11 @@
 """Unit tests for input checking, saved-state handling and error paths."""
 
 import json
+import os
+import signal
+import subprocess
 import sys
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -320,6 +324,41 @@ class CommandLineErrorTests(helpers.FakeToolsTestCase):
 
         self.assertIn("Expected a video URL", result.stderr)
         self.assertFalse(self.out.exists())
+
+    def test_help_describes_the_current_output(self):
+        result = self.run_script("--help")
+
+        self.assertIn("SRT", result.stdout)
+        self.assertNotIn("TXT", result.stdout)
+
+    def test_ctrl_c_stops_with_a_message_instead_of_a_traceback(self):
+        self.env["FAKE_HANG"] = "1"
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                str(self.script),
+                str(self.write_urls("both")),
+                "--output-dir",
+                str(self.out),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=self.env,
+        )
+        self.addCleanup(process.kill)
+        for _ in range(100):  # wait until the script is waiting on the fake yt-dlp
+            if self.log.exists() and self.log.read_text():
+                break
+            time.sleep(0.1)
+        time.sleep(0.3)
+
+        os.kill(process.pid, signal.SIGINT)
+        _, stderr = process.communicate(timeout=15)
+
+        self.assertEqual(process.returncode, 130)
+        self.assertIn("Run the same command again", stderr)
+        self.assertNotIn("Traceback", stderr)
 
     def test_a_missing_url_file_is_reported(self):
         result = self.run_script(self.root / "nope.txt", expect=2)

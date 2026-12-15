@@ -20,7 +20,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import quote
 
 # Optional settings file beside this script; see config.example.ini.
@@ -36,6 +36,8 @@ DEFAULT_PLAYLIST_LAYOUT = "bulk"
 DEFAULT_URLS_LAYOUT = "episode"
 # When to run MacWhisper, and which transcript becomes the episode's SRT.
 MACWHISPER_MODES = ("always", "no_manual", "missing_any", "never")
+# The two kinds of YouTube captions, and every source a transcript can come from.
+CAPTION_KINDS = ("manual", "auto")
 TRANSCRIPT_SOURCES = ("manual", "macwhisper", "auto")
 DEFAULT_MACWHISPER = "no_manual"
 DEFAULT_PRIORITY = ("manual", "macwhisper", "auto")
@@ -48,7 +50,6 @@ CONFIG_KEYS = {
 }
 BULK_FOLDER = "LingQ_Bulk_Import"
 EXTRAS_FOLDER = "Extras"
-TIME_RE = re.compile(r"^(\d+):(\d{2}):(\d{2})[,\.](\d{3})$")
 SRT_TIME_RE = re.compile(
     r"^(\d{2,}):(\d{2}):(\d{2})[,\.](\d{3})\s*-->\s*"
     r"(\d{2,}):(\d{2}):(\d{2})[,\.](\d{3})(?:\s+.*)?$"
@@ -89,6 +90,31 @@ FULL_STAGE_DIRECTIONS = {
 # MAX_TIMING_JITTER_MS are repaired; anything larger is treated as bad output.
 MAX_TIMING_JITTER_MS = 2000
 MIN_SEGMENT_MS = 100
+
+# How segments are joined into subtitles (see group_macwhisper_cues).
+SHORT_PAUSE_MS = 350  # a gap this long can end a subtitle that is long enough
+PAUSE_MS = 950  # a gap this long ends a subtitle that has run at least MIN_PAUSE_CUE_MS
+LONG_PAUSE_MS = 1700  # a gap this long always ends a subtitle
+MIN_PAUSE_CUE_MS = 1500
+TAIL_GRACE_MS = 1500  # extra time allowed to finish a sentence with a short last piece
+
+# Quality checks on the finished transcript (see audit).
+MAX_LESSON_WORDS = 6000  # above this, LingQ may split the lesson
+MIN_AUDIO_TO_CHECK_MS = 60_000  # shorter audio isn't checked for missing start or end
+EDGE_GAP_MIN_MS = 60_000  # a start or end gap must exceed this...
+EDGE_GAP_FRACTION = 0.15  # ...and this share of the audio to be flagged
+
+
+class _CueTimes(TypedDict):
+    start: int  # milliseconds from the start of the audio
+    end: int
+    text: str
+
+
+class Cue(_CueTimes, total=False):
+    """One subtitle: a time range and its text, plus a speaker when known."""
+
+    speaker: str
 
 
 class WorkflowError(Exception):
@@ -135,7 +161,7 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def run(command: list[str], *, capture: bool = False, cwd: Path | None = None) -> str:
+def run(command: list[str], *, capture: bool = False) -> str:
     """Run a shell-free subprocess; never mix stderr/progress into transcript data."""
     display = " ".join(repr(a) if " " in a else a for a in command[:4])
     print(f"    $ {display}{' ...' if len(command) > 4 else ''}", flush=True)
@@ -143,7 +169,6 @@ def run(command: list[str], *, capture: bool = False, cwd: Path | None = None) -
         if capture:
             result = subprocess.run(
                 command,
-                cwd=cwd,
                 text=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -153,7 +178,7 @@ def run(command: list[str], *, capture: bool = False, cwd: Path | None = None) -
                 detail = (result.stderr or result.stdout).strip()[-1800:]
                 raise WorkflowError(f"Command failed ({result.returncode}): {detail}")
             return result.stdout
-        result = subprocess.run(command, cwd=cwd, check=False)
+        result = subprocess.run(command, check=False)
         if result.returncode:
             raise WorkflowError(f"Command failed ({result.returncode}): {command[0]}")
         return ""
@@ -202,7 +227,7 @@ def get_info(url: str, cookie_args: list[str]) -> dict[str, Any]:
 
 def select_subtitle(info: dict[str, Any], language: str, kind: str) -> str | None:
     """Select the best existing track for a language, separately for manual and auto."""
-    if kind not in ("manual", "auto"):
+    if kind not in CAPTION_KINDS:
         raise WorkflowError(f"Unsupported caption kind: {kind}")
     tracks = info.get("subtitles" if kind == "manual" else "automatic_captions") or {}
     if not isinstance(tracks, dict):
@@ -269,7 +294,7 @@ def download_youtube_subtitles(
     filename: str | None = None,
 ) -> Path:
     """Download just the selected caption track, with a stable source-specific name."""
-    if kind not in ("manual", "auto"):
+    if kind not in CAPTION_KINDS:
         raise WorkflowError(f"Unsupported caption kind: {kind}")
     final = folder / (filename or f"YouTube_{kind.upper()}_RAW.srt")
     if is_valid_file(final):
@@ -311,18 +336,17 @@ def download_youtube_subtitles(
     return final
 
 
-def milliseconds(h: str, m: str, s: str, ms: str) -> int:
+def milliseconds(hours: str, minutes: str, seconds: str, millis: str) -> int:
     """Convert the parts of a subtitle timestamp to milliseconds."""
-    return ((int(h) * 60 + int(m)) * 60 + int(s)) * 1000 + int(ms)
+    return ((int(hours) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 + int(millis)
 
 
 def srt_timestamp(ms: int) -> str:
     """Format milliseconds as an SRT timestamp (HH:MM:SS,mmm)."""
-    ms = max(0, int(ms))
-    h, r = divmod(ms, 3600000)
-    m, r = divmod(r, 60000)
-    s, milli = divmod(r, 1000)
-    return f"{h:02}:{m:02}:{s:02},{milli:03}"
+    hours, rest = divmod(max(0, int(ms)), 3_600_000)
+    minutes, rest = divmod(rest, 60_000)
+    seconds, millis = divmod(rest, 1000)
+    return f"{hours:02}:{minutes:02}:{seconds:02},{millis:03}"
 
 
 def prepare_text(raw_text: str) -> str:
@@ -345,7 +369,7 @@ def prepare_text(raw_text: str) -> str:
     return " ".join(lines)
 
 
-def parse_srt(source: str, *, repair: bool = False) -> list[dict[str, Any]]:
+def parse_srt(source: str, *, repair: bool = False) -> list[Cue]:
     """Read SRT text into cues, optionally repairing speech recognition timing glitches."""
     cues = []
     source = source.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
@@ -358,9 +382,7 @@ def parse_srt(source: str, *, repair: bool = False) -> list[dict[str, Any]]:
         )
         if timing_idx < 0:
             raise WorkflowError(f"Unexpected subtitle cue; timing line missing: {block[:100]!r}")
-        match = SRT_TIME_RE.match(lines[timing_idx].strip())
-        assert match
-        data = match.groups()
+        data = SRT_TIME_RE.match(lines[timing_idx].strip()).groups()
         start = milliseconds(*data[:4])
         end = milliseconds(*data[4:])
         text = prepare_text("\n".join(lines[timing_idx + 1 :]))
@@ -371,7 +393,7 @@ def parse_srt(source: str, *, repair: bool = False) -> list[dict[str, Any]]:
     return validate_cues(cues)
 
 
-def repair_timing_jitter(cues: list[dict[str, Any]]) -> int:
+def repair_timing_jitter(cues: list[Cue]) -> int:
     """Fix small timestamp glitches in place and return how many cues changed.
 
     Text is never reordered. A cue stamped later than the one after it is moved
@@ -390,7 +412,7 @@ def repair_timing_jitter(cues: list[dict[str, Any]]) -> int:
     return len(changed)
 
 
-def parse_macwhisper_json(data: dict[str, Any]) -> list[dict[str, Any]]:
+def parse_macwhisper_json(data: dict[str, Any]) -> list[Cue]:
     """Turn MacWhisper's JSON segments into cleaned, validated cues."""
     raw = data.get("segments")
     if not isinstance(raw, list) or not raw:
@@ -403,7 +425,7 @@ def parse_macwhisper_json(data: dict[str, Any]) -> list[dict[str, Any]]:
             start, end = int(seg["start"]), int(seg["end"])
         except (ValueError, TypeError, KeyError) as exc:
             raise WorkflowError(f"MacWhisper segment #{idx + 1} has invalid timing") from exc
-        # 'speaker' lives in separate metadata; we NEVER copy it into LingQ text.
+        # The speaker is kept apart from the text and never copied into the subtitles.
         text = prepare_text(seg.get("text", ""))
         if text:
             cue = {"start": start, "end": end, "text": text}
@@ -426,7 +448,7 @@ def parse_macwhisper_json(data: dict[str, Any]) -> list[dict[str, Any]]:
     return validate_cues(cues)
 
 
-def group_macwhisper_cues(cues: list[dict[str, Any]], language: str) -> list[dict[str, Any]]:
+def group_macwhisper_cues(cues: list[Cue], language: str) -> list[Cue]:
     """Merge ASR word/phrase segments into readable, time-bounded LingQ cues.
 
     Prefer ends of sentences, natural pauses, or commas; enforce 8s/character
@@ -438,8 +460,8 @@ def group_macwhisper_cues(cues: list[dict[str, Any]], language: str) -> list[dic
         raise WorkflowError(f"Unsupported grouping language: {language}")
     validate_cues(cues)
     settings = GROUPING[language]
-    result: list[dict[str, Any]] = []
-    pending: list[dict[str, Any]] = []
+    result: list[Cue] = []
+    pending: list[Cue] = []
 
     def emit() -> None:
         """Combine the pending segments into one cue and start a new group."""
@@ -469,29 +491,30 @@ def group_macwhisper_cues(cues: list[dict[str, Any]], language: str) -> list[dic
             prev_text = previous["text"].strip()
             # Prevent combining one speaker's words with another's even when
             # their speech overlaps (if speaker identities are available).
-            a, b = previous.get("speaker"), cue.get("speaker")
-            speaker_changed = a is not None and b is not None and a != b
+            previous_speaker, speaker = previous.get("speaker"), cue.get("speaker")
+            speaker_changed = (
+                previous_speaker is not None and speaker is not None and previous_speaker != speaker
+            )
             # An ellipsis/unfinished thought ('I...') is NOT a hard sentence end.
             sentence_end = bool(SENTENCE_END_RE.search(prev_text)) and not prev_text.endswith(
                 ("...", "…")
             )
-            pause = gap >= 950
-            extended_pause = gap >= 1700
-            soft_boundary = gap >= 350 or bool(SOFT_END_RE.search(prev_text))
+            pause = gap >= PAUSE_MS
+            extended_pause = gap >= LONG_PAUSE_MS
+            soft_boundary = gap >= SHORT_PAUSE_MS or bool(SOFT_END_RE.search(prev_text))
             target_reached = current_duration >= settings["target_ms"]
             exceeds_cap = (
                 projected_duration > settings["max_ms"] or projected_length > settings["max_chars"]
             )
-            # Don't strand the last short word of a sentence in its own cue.
-            # Allow up to 1.5s of bounded grace to finish a nearly complete
-            # sentence rather than displaying e.g. '있어요.' alone.
+            # Don't leave the last short word of a sentence in a subtitle of its
+            # own (e.g. '있어요.'); allow a little extra time to finish the sentence.
             short_sentence_tail = (
                 not speaker_changed
                 and not sentence_end
-                and gap < 1500
+                and gap < TAIL_GRACE_MS
                 and len(cue["text"].split()) <= 2
                 and bool(SENTENCE_END_RE.search(cue["text"].strip()))
-                and projected_duration <= settings["max_ms"] + 1500
+                and projected_duration <= settings["max_ms"] + TAIL_GRACE_MS
                 and projected_length <= settings["max_chars"]
             )
             if (
@@ -500,7 +523,7 @@ def group_macwhisper_cues(cues: list[dict[str, Any]], language: str) -> list[dic
                 or (
                     not short_sentence_tail
                     and (
-                        (pause and (current_duration >= 1500 or extended_pause))
+                        (pause and (current_duration >= MIN_PAUSE_CUE_MS or extended_pause))
                         or (target_reached and soft_boundary)
                         or exceeds_cap
                     )
@@ -509,8 +532,8 @@ def group_macwhisper_cues(cues: list[dict[str, Any]], language: str) -> list[dic
                 emit()
         pending.append(cue)
     emit()
-    # A crucial fidelity guarantee: grouping may move boundaries but must not
-    # silently delete, repeat, or reorder a single recognized word.
+    # Safety check: grouping may move subtitle boundaries, but must not delete,
+    # repeat or reorder any recognized word.
     expected = " ".join(" ".join(piece["text"].split()) for piece in cues)
     actual = " ".join(" ".join(piece["text"].split()) for piece in result)
     if expected != actual:
@@ -518,17 +541,17 @@ def group_macwhisper_cues(cues: list[dict[str, Any]], language: str) -> list[dic
     return validate_cues(result)
 
 
-def count_overlong_cues(cues: list[dict[str, Any]], language: str) -> int:
+def count_overlong_cues(cues: list[Cue], language: str) -> int:
     """Count grouped cues that exceed the duration (plus grace) or character limits."""
     limits = GROUPING[language]
     return sum(
-        cue["end"] - cue["start"] > limits["max_ms"] + 1500
+        cue["end"] - cue["start"] > limits["max_ms"] + TAIL_GRACE_MS
         or len(cue["text"]) > limits["max_chars"]
         for cue in cues
     )
 
 
-def validate_cues(cues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def validate_cues(cues: list[Cue]) -> list[Cue]:
     """Check that there are cues, with positive durations and in time order."""
     if not cues:
         raise WorkflowError("Transcript contains no spoken text")
@@ -537,11 +560,11 @@ def validate_cues(cues: list[dict[str, Any]]) -> list[dict[str, Any]]:
             raise WorkflowError(f"Invalid cue timing at cue #{i + 1}")
         if i and cue["start"] < cues[i - 1]["start"]:
             raise WorkflowError(f"Out-of-order subtitle timing at cue #{i + 1}")
-        # Overlapping speakers/captions are legitimate: DO NOT discard them.
+        # Overlapping cues are legitimate (two people talking), so they are kept.
     return cues
 
 
-def render_srt(cues: list[dict[str, Any]]) -> str:
+def render_srt(cues: list[Cue]) -> str:
     """Format cues as SRT subtitle text."""
     return (
         "\n\n".join(
@@ -562,7 +585,7 @@ def save_text_atomic(path: Path, content: str) -> None:
         temp.unlink(missing_ok=True)
 
 
-def read_transcript(path: Path) -> list[dict[str, Any]]:
+def read_transcript(path: Path) -> list[Cue]:
     """Read saved MacWhisper output, either JSON or SRT."""
     text = path.read_text(encoding="utf-8-sig")
     if path.suffix == ".srt":
@@ -672,7 +695,7 @@ def audio_duration_ms(path: Path) -> int | None:
 
 
 def audit(
-    cues: list[dict[str, Any]],
+    cues: list[Cue],
     srt: str,
     audio_ms: int | None = None,
     auto_captions: bool = False,
@@ -684,19 +707,20 @@ def audit(
     last_speech = max(x["end"] for x in cues)
     estimated_words = sum(len(x["text"].split()) for x in cues)
     warnings = []
-    if estimated_words > 6000:
+    if estimated_words > MAX_LESSON_WORDS:
         warnings.append(
-            "More than 6,000 space-delimited words; LingQ may split the lesson. "
+            f"More than {MAX_LESSON_WORDS:,} space-delimited words; LingQ may split the lesson. "
             "This is an estimate, especially for Korean."
         )
-    if audio_ms is not None and audio_ms >= 60000:
+    if audio_ms is not None and audio_ms >= MIN_AUDIO_TO_CHECK_MS:
+        edge_gap_limit = max(EDGE_GAP_MIN_MS, int(audio_ms * EDGE_GAP_FRACTION))
         trailing_ms = audio_ms - last_speech
-        if trailing_ms > max(60000, int(audio_ms * 0.15)):
+        if trailing_ms > edge_gap_limit:
             warnings.append(
                 f"Transcript ends {trailing_ms / 1000:.0f}s before the audio; "
                 "verify that no spoken material was omitted."
             )
-        if cues[0]["start"] > max(60000, int(audio_ms * 0.15)):
+        if cues[0]["start"] > edge_gap_limit:
             warnings.append("The first transcript cue starts unusually late; check the beginning.")
     return {
         "cue_count": len(cues),
@@ -705,12 +729,11 @@ def audit(
         "audio_duration_ms": audio_ms,
         "estimated_space_delimited_words": estimated_words,
         "warnings": warnings,
-        "speaker_metadata_in_upload": False,
         "automatic_youtube_captions_used": auto_captions,
     }
 
 
-def write_manifest(path: Path, data: dict[str, Any]) -> None:
+def write_json(path: Path, data: dict[str, Any]) -> None:
     """Save a report or index as formatted JSON."""
     save_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
@@ -786,7 +809,7 @@ def process_episode(
         "status": "processing",
         "updated_utc": utc_now(),
     }
-    write_manifest(report_file, report)
+    write_json(report_file, report)
     try:
         delivered_mp3 = deliver_dir / f"{stem}.mp3"
         audio_dir = extras_dir if pairs_only else deliver_dir
@@ -799,7 +822,7 @@ def process_episode(
         transcripts: dict[str, str] = {}
         failures: list[str] = []
 
-        def add_transcript(source: str, cues: list[dict[str, Any]]) -> dict[str, Any]:
+        def add_transcript(source: str, cues: list[Cue]) -> dict[str, Any]:
             """Check one source's cues and remember its SRT text."""
             srt = render_srt(cues)
             qa = audit(cues, srt, duration, auto_captions=(source == "auto"))
@@ -813,7 +836,7 @@ def process_episode(
             failures.append(f"{source}: {exc}")
             print(f"    FAILED [{source}]: {exc}", file=sys.stderr, flush=True)
 
-        for kind in ("manual", "auto"):
+        for kind in CAPTION_KINDS:
             code = select_subtitle(info, options.language, kind)
             saved = extras_dir / f"{kind}.srt"
             if code is None and not is_valid_file(saved):
@@ -883,11 +906,11 @@ def process_episode(
         report["status"] = "failed"
         report["errors"] = [str(exc)]
     report["updated_utc"] = utc_now()
-    write_manifest(report_file, report)
+    write_json(report_file, report)
     return report
 
 
-def process(url: str, base_dir: Path, options: Options) -> dict[str, Any]:
+def process_video(url: str, base_dir: Path, options: Options) -> dict[str, Any]:
     """Process one video into its own folder (URL-list mode)."""
     print(f"\nChecking: {url}", flush=True)
     info = get_info(url, options.cookies)
@@ -1051,7 +1074,7 @@ def process_collection(
     if options.layout == "bulk":
         bulk.mkdir(exist_ok=True)
     # Written before processing, so an interrupted run still records its language.
-    write_manifest(state_file, {"language": options.language})
+    write_json(state_file, {"language": options.language})
     names_file = extras / "filenames.json"
     names = load_episode_names(names_file)
     write_episode_list(folder, episodes)
@@ -1083,7 +1106,7 @@ def process_collection(
             episode["title"] = " ".join(str(video_info.get("title") or episode["title"]).split())
             episode["url"] = str(video_info.get("webpage_url") or episode["url"])
             stem = choose_episode_stem(episode["id"], episode["title"], names)
-            write_manifest(names_file, names)  # persist after every completed title lookup
+            write_json(names_file, names)  # persist after every completed title lookup
             if options.layout == "bulk":
                 deliver_dir, episode_extras = bulk, extras / stem
                 info_dir = episode_extras
@@ -1126,7 +1149,7 @@ def process_collection(
         # Keep URL/title index up to date even if a later episode fails.
         write_episode_list(folder, episodes)
     write_episode_list(folder, episodes)
-    write_manifest(
+    write_json(
         folder / "report.json",
         {
             "title": title,
@@ -1271,7 +1294,7 @@ def load_settings(config_file: Path) -> Settings:
 def build_parser() -> argparse.ArgumentParser:
     """Define the command-line options."""
     parser = argparse.ArgumentParser(
-        description="YouTube → MP3 + LingQ timed SRT & TXT (no video download)"
+        description="YouTube → MP3 + timed SRT for LingQ (audio only, no video download)"
     )
     parser.add_argument(
         "urls",
@@ -1403,7 +1426,7 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
         processed += 1
         print(f"[{i}/{len(urls)}]", flush=True)
         try:
-            result = process(url, base_dir, options)
+            result = process_video(url, base_dir, options)
             if result["status"] != "complete":
                 raise WorkflowError("; ".join(result["errors"]))
             successes += 1
@@ -1474,6 +1497,9 @@ def main(argv: list[str] | None = None) -> int:
     except WorkflowError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print("\nStopped. Run the same command again to continue.", file=sys.stderr)
+        return 130  # the usual exit status for Ctrl+C
 
 
 if __name__ == "__main__":
