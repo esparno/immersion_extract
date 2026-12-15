@@ -6,7 +6,14 @@ from pathlib import Path
 
 from helpers import FakeToolsTestCase
 
+from lingq_videos import names as naming
+
 STEM = "Mi Historia 오늘의 이야기"
+LONG_TITLE_STEMS = {
+    "Podcast de Historia y Cultura. La conquista de Tenochtitlan",
+    "Podcast de Historia y Cultura. El virreinato de la Nueva",
+    "Podcast de Historia y Cultura. La independencia",
+}
 
 
 class SingleVideoTestCase(FakeToolsTestCase):
@@ -130,6 +137,25 @@ class SingleVideoTests(SingleVideoTestCase):
         self.assertIn("Requested format is not available", result.stderr)
         self.assertTrue((self.video_folder("both") / f"{STEM}.srt").is_file())
         self.assertEqual(self.report("manual")["status"], "failed")
+
+    def test_long_titles_give_short_file_names_in_both_layouts(self):
+        self.env["FAKE_LONG_TITLES"] = "1"
+        urls = self.write_urls("both", "auto", "missing")
+
+        self.run_script(urls)
+        episode_stems = set()
+        for folder in self.out.iterdir():
+            for file in folder.iterdir():
+                if file.suffix in (".mp3", ".srt"):
+                    episode_stems.add(file.stem)
+                    self.assertLessEqual(naming.byte_size(file.stem), naming.MAX_NAME_BYTES)
+        self.assertEqual(episode_stems, LONG_TITLE_STEMS)
+
+        self.out = self.root / "bulk"
+        self.run_script(urls, "--layout", "bulk")
+        pairs = next(self.out.iterdir()) / "LingQ_Bulk_Import"
+        self.assertEqual({f.stem for f in pairs.glob("*.mp3")}, LONG_TITLE_STEMS)
+        self.assertEqual({f.stem for f in pairs.glob("*.srt")}, LONG_TITLE_STEMS)
 
     def test_old_layout_folder_is_left_untouched(self):
         folder = self.out / "Earlier__both"

@@ -9,6 +9,7 @@ Environment switches for simulating failures:
     FAKE_MANUAL_FAIL               manual caption downloads fail
     FAKE_MW_FAIL_IF_PATH_CONTAINS  transcription fails for matching audio paths
     FAKE_HANG                      video details take 30 seconds, for testing Ctrl+C
+    FAKE_LONG_TITLES               videos have long titles of the form "Series. Episode"
     FAKE_METADATA_FAIL             video details fail for links containing this text
     FAKE_AUDIO_FAIL                audio downloads fail for links containing this text
     FAKE_MW_LONG                   MacWhisper returns one overlong segment
@@ -23,15 +24,24 @@ import time
 
 VIDEO_KINDS = ("both", "manual", "auto", "missing")  # which captions a video has
 VIDEO_TITLE = "Mi Historia / 오늘의 이야기"
+SERIES = "Podcast de Historia y Cultura de México y el Mundo: Temporada uno"
+LONG_TITLES = {
+    "both": f"{SERIES}. La conquista de Tenochtitlan",
+    "auto": f"{SERIES}. El virreinato de la Nueva España",
+    "missing": f"{SERIES}. La independencia y sus héroes",
+}
+
+
+def title_of(kind):
+    """A video's title: long and different for each when asked, otherwise the same for all."""
+    return LONG_TITLES[kind] if os.environ.get("FAKE_LONG_TITLES") else VIDEO_TITLE
+
+
 PLAYLIST = {
     "_type": "playlist",
     "id": "PLTEST123",
     "title": "Korean conversations / 일상",
-    "entries": [
-        {"id": "both", "title": "Lesson one: Coffee"},
-        {"id": "auto", "title": "Lesson two: Travel"},
-        {"id": "missing", "title": "Lesson three: Office"},
-    ],
+    "entries": [{"id": kind, "title": title_of(kind)} for kind in ("both", "auto", "missing")],
 }
 LONG_SEGMENTS = [{"start": 0, "end": 13000, "text": "Una frase muy larga."}]
 MACWHISPER_SEGMENTS = [
@@ -57,7 +67,7 @@ def video_metadata(url):
     vtt = [{"ext": "vtt"}]
     return {
         "id": kind,
-        "title": VIDEO_TITLE,
+        "title": title_of(kind),
         "webpage_url": url,
         "subtitles": {"ko": vtt, "es-419": vtt} if kind in ("both", "manual") else {},
         "automatic_captions": {"ko": vtt, "es": vtt} if kind in ("both", "auto") else {},

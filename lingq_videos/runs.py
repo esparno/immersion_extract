@@ -13,7 +13,9 @@ from . import youtube
 from .episode import process_episode
 from .errors import ProRequiredError, WorkflowError
 from .files import (
-    MAX_NAME_LENGTH,
+    BULK_FOLDER,
+    EXTRAS_FOLDER,
+    episode_dirs,
     REPORT_FILE,
     UNTITLED_VIDEO,
     clean_title,
@@ -23,11 +25,11 @@ from .files import (
     utc_now,
     write_json,
 )
+from .names import MAX_NAME_BYTES, byte_size, shorten_title
+from .renaming import PENDING_FILE, finalize_names, load_pending
 from .settings import Options
 
 
-BULK_FOLDER = "LingQ_Bulk_Import"
-EXTRAS_FOLDER = "Extras"
 # Files that only the previous layout created. A video's title can't produce them, so they
 # tell an old folder apart from a new one that happens to have a similar name.
 OLD_VIDEO_MARKERS = ("youtube_url.txt",)
@@ -82,12 +84,7 @@ def saved_episode_report(
     stem = names.get(video_id or "")
     if not stem:
         return {}
-    path = (
-        folder / EXTRAS_FOLDER / stem / REPORT_FILE
-        if layout == "bulk"
-        else folder / stem / EXTRAS_FOLDER / REPORT_FILE
-    )
-    return read_saved_json(path)
+    return read_saved_json(episode_dirs(folder, layout, stem)[1] / REPORT_FILE)
 
 
 def load_episode_names(path: Path) -> dict[str, str]:
@@ -113,14 +110,14 @@ def load_episode_names(path: Path) -> dict[str, str]:
 
 
 def choose_episode_stem(video_id: str, title: str, names: dict[str, str]) -> str:
-    """Pick a unique filename for an episode and keep it on later runs."""
+    """Pick a unique file name, within LingQ's length limit, and keep it on later runs."""
     if video_id in names:
         return names[video_id]
-    desired = slug(title)
+    desired = shorten_title(title)
     taken = {name.casefold() for name in names.values()}
     if desired.casefold() in taken:
         suffix = f" [{video_id}]"
-        desired = slug(title)[: max(1, MAX_NAME_LENGTH - len(suffix))].rstrip(" .") + suffix
+        desired = shorten_title(title, MAX_NAME_BYTES - byte_size(suffix)) + suffix
     if desired.casefold() in taken:
         raise WorkflowError(f"Filename conflict for video ID {video_id}")
     names[video_id] = desired
@@ -203,6 +200,8 @@ def _process_one(
     names: dict[str, str],
     names_file: Path,
     known_info: dict[str, dict[str, Any]],
+    pending: dict[str, str | None],
+    pending_file: Path,
     options: Options,
 ) -> dict[str, Any]:
     """Process one episode of a collection, turning an unexpected error into a failed result."""
@@ -212,14 +211,14 @@ def _process_one(
         # Favor the exact full video title over possible flat-list placeholders.
         episode["title"] = clean_title(info.get("title"), episode["title"])
         episode["url"] = str(info.get("webpage_url") or episode["url"])
+        is_new = episode["id"] not in names
         stem = choose_episode_stem(episode["id"], episode["title"], names)
         write_json(names_file, names)  # persist after every completed title lookup
-        if options.layout == "bulk":
-            deliver_dir = folder / BULK_FOLDER
-            extras_dir = info_dir = folder / EXTRAS_FOLDER / stem
-        else:
-            deliver_dir = info_dir = folder / stem
-            extras_dir = deliver_dir / EXTRAS_FOLDER
+        if is_new and options.layout == "bulk":
+            pending[episode["id"]] = None  # renamed with the other episodes at the end
+            write_json(pending_file, pending)
+        deliver_dir, extras_dir = episode_dirs(folder, options.layout, stem)
+        info_dir = extras_dir if options.layout == "bulk" else deliver_dir
         info_dir.mkdir(parents=True, exist_ok=True)
         save_text_atomic(
             info_dir / "info.txt", f"Title: {episode['title']}\nURL: {episode['url']}\n"
@@ -288,6 +287,10 @@ def process_collection(
 ) -> int:
     """Process a group of videos into one folder (a playlist, or a batch of URLs).
 
+    In the bulk layout, each episode is first named from its own title. At the end, the names
+    of all the episodes not yet renamed are worked out together, so that a series' shared
+    name is shortened and each episode keeps what tells it apart; the files are renamed.
+
     Returns the exit status: 0 if all episodes completed, otherwise 1.
     """
     extras = folder / EXTRAS_FOLDER
@@ -300,6 +303,8 @@ def process_collection(
     write_json(state_file, {"language": options.language})
     names_file = extras / "filenames.json"
     names = load_episode_names(names_file)
+    pending_file = extras / PENDING_FILE
+    pending = load_pending(pending_file)
     write_episode_list(folder, episodes)
     print(f"{title} | {len(episodes)} videos | {folder}", flush=True)
     tally = Tally()
@@ -315,11 +320,15 @@ def process_collection(
                 break
         tally.processed += 1
         print(f"{label} {episode['title']}", flush=True)
-        result = _process_one(episode, folder, names, names_file, known_info or {}, options)
+        result = _process_one(
+            episode, folder, names, names_file, known_info or {}, pending, pending_file, options
+        )
         tally.record(episode, result)
         # Keep the title and link list up to date even if a later episode fails.
         write_episode_list(folder, episodes)
     write_episode_list(folder, episodes)
+    if options.layout == "bulk":
+        finalize_names(folder, options.layout, names, names_file, pending, pending_file)
     _finish(folder, title, len(episodes), options, report_extra, tally)
     return 1 if tally.failures else 0
 
@@ -336,7 +345,7 @@ def process_video(url: str, base_dir: Path, options: Options) -> dict[str, Any]:
     check_layout(folder, OLD_VIDEO_MARKERS)
     saved = read_saved_json(folder / EXTRAS_FOLDER / REPORT_FILE)
     check_language(saved, options.language, folder)
-    stem = slug(str(saved.get("filename_stem") or title))
+    stem = str(saved.get("filename_stem") or shorten_title(title))
     folder.mkdir(parents=True, exist_ok=True)
     video_url = str(info.get("webpage_url") or url)
     save_text_atomic(folder / "info.txt", f"Title: {title}\nURL: {video_url}\n")

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from helpers import FakeToolsTestCase
 
+from lingq_videos import names as naming
 from lingq_videos import errors, runs, settings, youtube
 
 
@@ -15,6 +16,13 @@ PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLTEST123"
 # The first episode keeps the plain title and is the only one with manual captions.
 # The others share its title, so they get a video ID suffix.
 MANUAL_STEM = "Mi Historia 오늘의 이야기"
+
+
+LONG_TITLE_STEMS = {
+    "Podcast de Historia y Cultura. La conquista de Tenochtitlan",
+    "Podcast de Historia y Cultura. El virreinato de la Nueva",
+    "Podcast de Historia y Cultura. La independencia",
+}
 
 
 class PlaylistTests(FakeToolsTestCase):
@@ -212,6 +220,35 @@ class PlaylistTests(FakeToolsTestCase):
 
         self.assertEqual(reversed_order, ["missing", "auto", "both"])
         self.assertEqual(normal_order, ["both", "auto", "missing"])
+
+    def test_long_titles_get_short_matching_names_that_stay_the_same_on_rerun(self):
+        self.env["FAKE_LONG_TITLES"] = "1"
+        self.run_script("--pl", PLAYLIST_URL)
+        folder = self.playlist_folder()
+        bulk = folder / "LingQ_Bulk_Import"
+
+        self.assertEqual({f.stem for f in bulk.glob("*.mp3")}, LONG_TITLE_STEMS)
+        self.assertEqual({f.stem for f in bulk.glob("*.srt")}, LONG_TITLE_STEMS)
+        self.assertTrue(
+            all(naming.byte_size(f.stem) <= naming.MAX_NAME_BYTES for f in bulk.iterdir())
+        )
+        # The full titles are kept where nothing limits them.
+        listed = (folder / "episodes.txt").read_text(encoding="utf-8")
+        self.assertIn("Podcast de Historia y Cultura de México y el Mundo", listed)
+        self.assertIn("La independencia y sus héroes", listed)
+
+        # Every name is final: saved under its video ID, and nothing is left waiting to be renamed.
+        extras = folder / "Extras"
+        self.assertEqual(set(self.read_json(extras / "filenames.json").values()), LONG_TITLE_STEMS)
+        self.assertEqual(self.read_json(extras / "pending_names.json"), {})
+        self.assertEqual(
+            {self.read_json(r)["filename_stem"] for r in extras.glob("*/report.json")},
+            LONG_TITLE_STEMS,
+        )
+
+        self.run_script("--pl", PLAYLIST_URL)
+        self.assertEqual({f.stem for f in bulk.glob("*.mp3")}, LONG_TITLE_STEMS)
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 3)
 
     def test_episodes_using_automatic_captions_are_listed(self):
         self.run_script("--pl", PLAYLIST_URL, "--macwhisper", "never", expect=1)

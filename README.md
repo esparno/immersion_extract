@@ -255,6 +255,19 @@ For a playlist in episode layout, each video's folder is inside the playlist fol
 
 Changing the layout and rerunning treats the videos as new, so they will be downloaded and transcribed again.
 
+### File names
+
+LingQ cuts a lesson's title at 60 bytes, and a letter with an accent takes two bytes (a Korean letter three), so the MP3 and SRT names are kept within 60 bytes. The full titles stay in `episodes.txt` and `info.txt`.
+
+**How a name is shortened.** Episodes that share an opening, such as a series name before a `.`, `:`, `|` or ` - `, or the same first three words, are shortened together. What they share is cut down and what tells each episode apart is kept. For example, "Archivo General de los Feminismos en México documentos históricos. Diplomacia y derechos humanos" becomes `Archivo General de los Feminismos. Diplomacia y derechos`. A playlist that mixes several series is handled one series at a time. A title that matches no other loses its end. If two episodes would still get the same name, one gets a number, or its video ID when the titles are identical.
+
+**When files are renamed (bulk layout only).** In a playlist or URL list with the bulk layout, each episode's files are first named from its own title, so they are always short enough to import. When the run ends, the names of all the episodes not yet renamed are worked out together and their files are renamed, with each MP3 and SRT keeping the same name. This is why names can change between the middle and the end of a run.
+
+- An episode is renamed once. Later runs never rename it again, so a name you have already imported stays the same, even if you add episodes to the playlist.
+- If a run stops partway, the next run finishes the renaming, even when it has no new episodes to process. `Extras/pending_names.json` lists the episodes still waiting.
+- A new name never replaces an existing file; that episode keeps its first name and a message says so.
+- The episode layout and a single video are not renamed afterward; they use the name made from their own title. Folder names are never shortened this way.
+
 An episode with no usable transcript gets no SRT. In playlist mode it is also left out of `LingQ_Bulk_Import/`.
 
 To import:
@@ -342,6 +355,7 @@ The code is in the `lingq_videos/` package, one module per job:
 | `youtube.py`, `tools.py` | Talking to YouTube and the external programs |
 | `macwhisper.py` | Running MacWhisper and reading its output |
 | `subtitles.py`, `grouping.py`, `quality.py` | Reading, joining and checking subtitles |
+| `names.py` | Short, unique file names that fit LingQ's title limit |
 | `files.py`, `errors.py` | Small shared helpers |
 
 Format and check the code with [ruff](https://docs.astral.sh/ruff/) (its settings are in `pyproject.toml`):
