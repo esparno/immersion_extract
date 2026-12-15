@@ -8,7 +8,7 @@ This is an independent tool; it is not affiliated with LingQ, YouTube or MacWhis
 
 ## Quick start
 
-You need macOS and [MacWhisper](https://macwhisper.com/) Pro with its command-line tool (`mw`) and a downloaded model ([setup](#3-set-up-macwhisper)). Then, from the project folder:
+You need macOS and [MacWhisper](https://macwhisper.com/) (free or Pro) with its command-line tool (`mw`) and a downloaded model ([setup](#3-set-up-macwhisper)). Then, from the project folder:
 
 ```bash
 brew install python yt-dlp ffmpeg deno
@@ -35,7 +35,7 @@ Import the MP3 and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's fo
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | YouTube metadata, audio and captions |
 | [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`) | Audio/subtitle conversion and audio duration checks |
 | [Deno](https://deno.com/) and `yt-dlp-ejs` | YouTube JavaScript challenge support in current yt-dlp releases |
-| [MacWhisper](https://macwhisper.com/) Pro with CLI (`mw`) | Local speech recognition and speaker detection |
+| [MacWhisper](https://macwhisper.com/) with CLI (`mw`), free or Pro | Local speech recognition |
 | Downloaded MacWhisper model | Transcription in the selected language |
 | Supported browser (optional) | YouTube authentication; Chrome is the default |
 
@@ -65,18 +65,11 @@ If you install yt-dlp through another package manager, ensure the JavaScript cha
 
 ### 3. Set up MacWhisper
 
-1. Install MacWhisper Pro.
+1. Install MacWhisper.
 2. Install its command-line tool (in the app, see **Settings → Advanced → Command-Line Tool**; the location may vary by version).
 3. Download the model(s) you intend to use and complete any macOS permissions prompts.
 
-Default models:
-
-| Language | CLI option | Default MacWhisper model ID |
-| --- | --- | --- |
-| Korean (default) | `--language ko` | `qwen3-asr:qwen3-asr-1.7b` |
-| Spanish | `--language es` | `parakeet-pro:nvidia_parakeet-v3` |
-
-If your installation uses different model IDs, supply `--model MODEL_ID`. The selected model must support the requested language and the speaker detection option used by the script.
+Run `mw models list` to see your model IDs. To choose one per language, see [Settings](#settings); otherwise the model selected in the app is used. The default `format = srt` works without Pro; set `format = json` if you have Pro and want speaker detection. With `json` and no Pro, the run stops with an error. The example config uses `whisperkit:openai_whisper-small`, so download that model or change the line.
 
 ### 4. Verify your installation
 
@@ -139,7 +132,7 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--playlist URL`, `--pl URL` | Process a YouTube playlist instead of a URL list | None |
 | `--language {ko,es}`, `-l {ko,es}` | Transcript language | `ko` |
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
-| `--model MODEL_ID` | Override the MacWhisper model | Language-specific model above |
+| `--model MODEL_ID` | Override the MacWhisper model | `config.ini` setting, else the app's selection |
 | `--macwhisper MODE` | When to transcribe: `always`, `no_manual`, `missing_any`, `never` | `config.ini` setting, else `no_manual` |
 | `--browser NAME`, `-b NAME`, `--cookies-from-browser NAME` | Browser from which yt-dlp reads cookies | `chrome` |
 | `--no-browser-cookies` | Disable browser cookie extraction | Off |
@@ -182,6 +175,8 @@ cp config.example.ini config.ini
 | --- | --- | --- |
 | `directory` under `[output]` | Where output goes, including the folder's name | `~/Lingq_Videos` |
 | `macwhisper` under `[transcription]` | When to transcribe (below) | `no_manual` |
+| `format` under `[transcription]` | `srt` (works without Pro) or `json` (needs Pro, detects speakers) | `srt` |
+| `default`, `ko`, `es` under `[models]` | MacWhisper model IDs; a language setting wins over `default` | The model selected in the app |
 | `priority` under `[import]` | Sources in order of preference: `manual`, `macwhisper`, `auto` | `manual, macwhisper, auto` |
 
 | `macwhisper` value | MacWhisper runs |
@@ -239,11 +234,11 @@ Folders created by earlier versions of this tool are left untouched: the script 
 | --- | --- |
 | Manual YouTube captions | Saved as downloaded; cue boundaries are kept in the SRT. |
 | Automatic YouTube captions | Saved as downloaded; imported only according to `priority`. |
-| MacWhisper | Transcribed with speaker detection; the JSON is saved and the SRT is regrouped for study. |
+| MacWhisper | Saved as SRT, or as JSON with speaker detection (Pro), and regrouped for study. |
 
 Caption selection prefers the requested language and then matching regional variants (for example, `es-419` or `es-MX`). It does not translate the audio. Automatic captions may be inaccurate; `report.json` lists playlist episodes that use them.
 
-MacWhisper grouping combines adjacent segments from the same speaker, preferring sentence endings, pauses and punctuation. It targets roughly five-second cues, with ordinary upper limits of eight seconds and 90 characters for Korean or 120 for Spanish. A short sentence tail can extend the duration limit by up to 1.5 seconds. A single overly long segment is retained rather than divided using invented timestamps. Small timing glitches in MacWhisper output (up to two seconds out of order, or zero-length segments) are repaired without reordering any words; larger errors fail the transcript.
+MacWhisper grouping combines adjacent segments (from the same speaker, when known), preferring sentence endings, pauses and punctuation. It targets roughly five-second cues, with ordinary upper limits of eight seconds and 90 characters for Korean or 120 for Spanish. A short sentence tail can extend the duration limit by up to 1.5 seconds. A single overly long segment is retained rather than divided using invented timestamps. Small timing glitches in MacWhisper output (up to two seconds out of order, or zero-length segments) are repaired without reordering any words; larger errors fail the transcript.
 
 The script removes subtitle markup, speaker labels and standalone non-speech markers (such as `[music]`). It does not correct grammar, paraphrase or remove repeated words.
 
@@ -286,7 +281,7 @@ For a public video, repeat without `--cookies-from-browser chrome` to isolate au
 
 ### `Missing command` or MacWhisper fails
 
-Confirm the dependencies in the installation section, especially `mw version`. Check the model ID, downloaded model, Pro access, speaker detection compatibility and CLI permissions. A missing or failing MacWhisper CLI is reported when transcription is attempted; the initial tool check only covers yt-dlp, ffmpeg and ffprobe.
+Confirm the dependencies in the installation section, especially `mw version`. Check the model ID, downloaded model, the `format` setting and CLI permissions. A missing or failing MacWhisper CLI is reported when transcription is attempted; the initial tool check only covers yt-dlp, ffmpeg and ffprobe.
 
 ### Missing manual or automatic captions
 

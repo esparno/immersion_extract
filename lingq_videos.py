@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Download YouTube audio and captions and produce LingQ-ready MP3 and SRT pairs.
 
-Python 3 standard library only. External tools: yt-dlp, ffmpeg, MacWhisper Pro CLI (mw).
+Python 3 standard library only. External tools: yt-dlp, ffmpeg, MacWhisper CLI (mw).
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import argparse
 import configparser
 import html
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -25,18 +26,23 @@ from urllib.parse import quote
 # Optional settings file beside this script; see config.example.ini.
 CONFIG_FILENAME = "config.ini"
 DEFAULT_OUTPUT_DIR = "~/Lingq_Videos"
+LANGUAGES = ("ko", "es")
+# MacWhisper export formats. JSON needs Pro and is the only one used with speaker detection.
+TRANSCRIPT_FORMATS = ("json", "srt")
+DEFAULT_FORMAT = "srt"
 # When to run MacWhisper, and which transcript becomes the episode's SRT.
 MACWHISPER_MODES = ("always", "no_manual", "missing_any", "never")
 TRANSCRIPT_SOURCES = ("manual", "macwhisper", "auto")
 DEFAULT_MACWHISPER = "no_manual"
 DEFAULT_PRIORITY = ("manual", "macwhisper", "auto")
-CONFIG_KEYS = {"output": {"directory"}, "transcription": {"macwhisper"}, "import": {"priority"}}
+CONFIG_KEYS = {
+    "output": {"directory"},
+    "transcription": {"macwhisper", "format"},
+    "models": {"default", *LANGUAGES},
+    "import": {"priority"},
+}
 BULK_FOLDER = "LingQ_Bulk_Import"
 EXTRAS_FOLDER = "Extras"
-DEFAULT_MODELS = {
-    "ko": "qwen3-asr:qwen3-asr-1.7b",
-    "es": "parakeet-pro:nvidia_parakeet-v3",
-}
 TIME_RE = re.compile(r"^(\d+):(\d{2}):(\d{2})[,\.](\d{3})$")
 SRT_TIME_RE = re.compile(
     r"^(\d{2,}):(\d{2}):(\d{2})[,\.](\d{3})\s*-->\s*"
@@ -91,6 +97,8 @@ class Settings:
     output_dir: Path
     macwhisper: str
     priority: tuple[str, ...]
+    transcript_format: str
+    models: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -100,9 +108,14 @@ class Options:
     language: str
     cookies: list[str]
     force: bool
-    model: str
+    model: str | None  # None uses the model selected in the MacWhisper app
     macwhisper: str
     priority: tuple[str, ...]
+    transcript_format: str
+
+
+class ProRequiredError(WorkflowError):
+    """The settings need MacWhisper Pro. This stops the whole run."""
 
 
 def utc_now() -> str:
@@ -320,8 +333,8 @@ def prepare_text(raw_text: str) -> str:
     return " ".join(lines)
 
 
-def parse_srt(source: str) -> list[dict[str, Any]]:
-    """Read SRT text into a list of cues with start, end and text."""
+def parse_srt(source: str, *, repair: bool = False) -> list[dict[str, Any]]:
+    """Read SRT text into cues, optionally repairing speech recognition timing glitches."""
     cues = []
     source = source.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     for block in re.split(r"\n\s*\n", source.strip()):
@@ -341,6 +354,8 @@ def parse_srt(source: str) -> list[dict[str, Any]]:
         text = prepare_text("\n".join(lines[timing_idx + 1 :]))
         if text:
             cues.append({"start": start, "end": end, "text": text})
+    if repair:
+        repair_timing_jitter(cues)
     return validate_cues(cues)
 
 
@@ -535,46 +550,92 @@ def save_text_atomic(path: Path, content: str) -> None:
         temp.unlink(missing_ok=True)
 
 
-def transcribe(mp3: Path, raw_file: Path, model: str, language: str, force: bool) -> Path:
-    """Run MacWhisper on an MP3 and save its JSON, reusing an earlier result."""
-    if is_valid_file(raw_file) and not force:
-        print("    MacWhisper JSON already exists; reusing (pass --force to re-transcribe)")
-        return raw_file
+def read_transcript(path: Path) -> list[dict[str, Any]]:
+    """Read saved MacWhisper output, either JSON or SRT."""
+    text = path.read_text(encoding="utf-8-sig")
+    if path.suffix == ".srt":
+        return parse_srt(text, repair=True)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise WorkflowError("MacWhisper returned invalid JSON") from exc
+    return parse_macwhisper_json(data)
+
+
+def run_mw(command: list[str]) -> tuple[int, str]:
+    """Run MacWhisper, showing its error messages and also returning them.
+
+    A pseudo-terminal is used so that its progress display keeps working.
+    """
+    print(f"    $ {' '.join(command[:2])} ...", flush=True)
+    reader, writer = os.openpty()
+    chunks = []
+    try:
+        try:
+            process = subprocess.Popen(command, stderr=writer)
+        finally:
+            os.close(writer)
+        with process:
+            while True:
+                try:
+                    chunk = os.read(reader, 4096)
+                except OSError:  # some systems raise this once the program exits
+                    break
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                sys.stderr.write(chunk.decode(errors="replace"))
+                sys.stderr.flush()
+    finally:
+        os.close(reader)
+    return process.returncode, b"".join(chunks).decode(errors="replace")
+
+
+def transcribe(mp3: Path, output: Path, model: str | None, language: str) -> None:
+    """Run MacWhisper on an MP3, saving in the format given by output's extension.
+
+    Speaker detection is requested only for JSON.
+    """
     if not shutil.which("mw"):
-        raise WorkflowError(
-            "MacWhisper CLI 'mw' is required to generate the requested MacWhisper transcript"
-        )
-    tmp = raw_file.with_suffix(".partial.json")
+        raise WorkflowError("MacWhisper CLI 'mw' is required to transcribe")
+    tmp = output.with_suffix(f".partial{output.suffix}")
     tmp.unlink(missing_ok=True)
     try:
-        run(
+        returncode, messages = run_mw(
             [
                 "mw",
                 "transcribe",
                 str(mp3),
-                "--model",
-                model,
+                *(["--model", model] if model else []),
                 "--language",
                 language,
-                "--speakers",
+                "--speakers" if output.suffix == ".json" else "--no-speakers",
                 "--format",
-                "json",
+                output.suffix.lstrip("."),
                 "--output",
                 str(tmp),
                 "--overwrite",
             ]
         )
+        if returncode:
+            wants_json = output.suffix == ".json"
+            # mw prints the episode title, which could itself contain "Pro".
+            if re.search(r"\bPro\b", messages.replace(mp3.stem, "")):
+                raise ProRequiredError(
+                    "JSON format is not available in the free version of MacWhisper. "
+                    "Set format = srt under [transcription] in config.ini."
+                    if wants_json
+                    else "MacWhisper says this needs Pro. Choose a free model under [models] "
+                    "in config.ini."
+                )
+            hint = " Without MacWhisper Pro, set format = srt in config.ini." if wants_json else ""
+            raise WorkflowError(f"MacWhisper failed ({returncode}).{hint}")
         if not is_valid_file(tmp):
-            raise WorkflowError("MacWhisper did not produce JSON; check Pro and CLI permissions")
-        try:
-            parsed = json.loads(tmp.read_text(encoding="utf-8-sig"))
-            parse_macwhisper_json(parsed)  # validate before retaining output
-        except json.JSONDecodeError as exc:
-            raise WorkflowError("MacWhisper returned invalid JSON") from exc
-        tmp.replace(raw_file)
+            raise WorkflowError("MacWhisper produced no transcript; check its CLI permissions")
+        read_transcript(tmp)  # validate before retaining output
+        tmp.replace(output)
     finally:
         tmp.unlink(missing_ok=True)
-    return raw_file
 
 
 def audio_duration_ms(path: Path) -> int | None:
@@ -706,7 +767,7 @@ def process_episode(
         "url": url,
         "filename_stem": stem,
         "language": options.language,
-        "model": options.model,
+        "model": options.model or "selected in MacWhisper",
         "macwhisper_setting": options.macwhisper,
         "priority": list(options.priority),
         "sources": {},
@@ -755,16 +816,20 @@ def process_episode(
             except Exception as exc:
                 record_failure(kind, exc)
 
-        raw_json = extras_dir / "macwhisper.json"
+        wanted = extras_dir / f"macwhisper.{options.transcript_format}"
+        others = [wanted.with_suffix(f".{name}") for name in TRANSCRIPT_FORMATS]
+        saved = next((path for path in (wanted, *others) if is_valid_file(path)), None)
         run_macwhisper = wants_macwhisper(options.macwhisper, set(transcripts))
         # A saved transcript is always used; the setting only controls new ones.
-        if run_macwhisper or is_valid_file(raw_json):
+        if run_macwhisper or saved:
             try:
-                if run_macwhisper:
-                    transcribe(mp3, raw_json, options.model, options.language, options.force)
-                original = parse_macwhisper_json(
-                    json.loads(raw_json.read_text(encoding="utf-8-sig"))
-                )
+                if run_macwhisper and (options.force or not saved):
+                    transcribe(mp3, wanted, options.model, options.language)
+                    for path in others:
+                        if path != wanted:
+                            path.unlink(missing_ok=True)  # now out of date
+                    saved = wanted
+                original = read_transcript(saved)
                 grouped = group_macwhisper_cues(original, options.language)
                 qa = add_transcript("macwhisper", grouped)
                 overlong = count_overlong_cues(grouped, options.language)
@@ -773,6 +838,8 @@ def process_episode(
                         f"{overlong} SRT cues exceed grouping limits; "
                         "timestamps and words were preserved"
                     )
+            except ProRequiredError:
+                raise
             except Exception as exc:
                 record_failure("macwhisper", exc)
         else:
@@ -798,6 +865,8 @@ def process_episode(
         report["status"] = "failed" if not chosen else "partial" if failures else "complete"
         if failures:
             report["errors"] = failures
+    except ProRequiredError:
+        raise
     except Exception as exc:
         report["status"] = "failed"
         report["errors"] = [str(exc)]
@@ -954,6 +1023,8 @@ def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int
             result = process_episode(
                 episode["url"], video_info, stem, bulk, extras / stem, options, pairs_only=True
             )
+        except ProRequiredError:
+            raise
         except Exception as exc:
             result = {"status": "failed", "errors": [str(exc)]}
             print(f"    FAILED: {exc}", file=sys.stderr)
@@ -1028,8 +1099,14 @@ def load_settings(config_file: Path) -> Settings:
                 raise ValueError(f"priority must list some of: {', '.join(TRANSCRIPT_SOURCES)}")
     except (configparser.Error, ValueError, OSError) as exc:
         raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc
+    transcript_format = values.get("format", DEFAULT_FORMAT).lower()
+    if transcript_format not in TRANSCRIPT_FORMATS:
+        raise WorkflowError(
+            f"Cannot read {config_file}: format must be one of: {', '.join(TRANSCRIPT_FORMATS)}"
+        )
     directory = Path(values.get("directory", DEFAULT_OUTPUT_DIR)).expanduser()
-    return Settings(config_file.parent / directory, macwhisper, priority)
+    models = {key: values[key] for key in ("default", *LANGUAGES) if key in values}
+    return Settings(config_file.parent / directory, macwhisper, priority, transcript_format, models)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1054,7 +1131,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--language",
         "-l",
         default="ko",
-        choices=("ko", "es"),
+        choices=LANGUAGES,
         help="Transcript language (default: ko; Spanish: es)",
     )
     parser.add_argument(
@@ -1118,6 +1195,8 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
             if result["status"] != "complete":
                 raise WorkflowError("; ".join(result["errors"]))
             successes += 1
+        except ProRequiredError:
+            raise
         except Exception as exc:
             failures.append((url, str(exc)))
             print(f"  FAILED: {exc}", file=sys.stderr, flush=True)
@@ -1144,9 +1223,12 @@ def main(argv: list[str] | None = None) -> int:
             language=args.language,
             cookies=[] if args.no_browser_cookies else ["--cookies-from-browser", args.browser],
             force=args.force,
-            model=args.model or DEFAULT_MODELS[args.language],
+            model=args.model
+            or settings.models.get(args.language)
+            or settings.models.get("default"),
             macwhisper=args.macwhisper or settings.macwhisper,
             priority=settings.priority,
+            transcript_format=settings.transcript_format,
         )
         base_dir = (args.output_dir or settings.output_dir).expanduser().resolve()
         base_dir.mkdir(parents=True, exist_ok=True)

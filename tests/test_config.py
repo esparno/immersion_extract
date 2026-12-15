@@ -26,6 +26,14 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual(settings.output_dir, Path.home() / "Lingq_Videos")
         self.assertEqual(settings.macwhisper, "no_manual")
         self.assertEqual(settings.priority, ("manual", "macwhisper", "auto"))
+        self.assertEqual(settings.transcript_format, "srt")
+        self.assertEqual(settings.models, {})
+
+    def test_format_and_model_settings(self):
+        settings = self.load("[transcription]\nformat = JSON\n[models]\ndefault = a:b\nko = c:d\n")
+
+        self.assertEqual(settings.transcript_format, "json")
+        self.assertEqual(settings.models, {"default": "a:b", "ko": "c:d"})
 
     def test_output_directory(self):
         cases = {
@@ -56,16 +64,20 @@ class ConfigFileTests(unittest.TestCase):
             "[import]\npriority = manual, whisper\n",
             "[import]\npriority = manual, manual\n",
             "[import]\npriority = ,\n",
+            "[transcription]\nformat = docx\n",
+            "[models]\nfr = a:b\n",
         )
         for content in mistakes:
             with self.subTest(content=content), self.assertRaises(lingq.WorkflowError):
                 self.load(content)
 
-    def test_example_file_is_valid_and_matches_the_defaults(self):
-        defaults = lingq.load_settings(self.config)
+    def test_example_file_works_without_macwhisper_pro(self):
         shutil.copyfile(ROOT / "config.example.ini", self.config)
 
-        self.assertEqual(lingq.load_settings(self.config), defaults)
+        settings = lingq.load_settings(self.config)
+
+        self.assertEqual(settings.transcript_format, "srt")
+        self.assertEqual(settings.models, {"default": "whisperkit:openai_whisper-small"})
 
 
 class OutputFolderTests(FakeToolsTestCase):

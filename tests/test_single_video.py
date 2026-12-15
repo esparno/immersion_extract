@@ -1,6 +1,8 @@
 """End-to-end tests for URL-list mode, with external tools faked."""
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import FakeToolsTestCase
 
@@ -37,20 +39,6 @@ class SingleVideoTests(SingleVideoTestCase):
         self.assertEqual(self.report("both")["status"], "complete")
         self.assertEqual(self.report("both")["import_source"], "manual")
         self.assertIn("MANUAL:", self.srt("both"))
-
-    def test_each_language_uses_its_model(self):
-        for language, model in (
-            ("ko", "qwen3-asr:qwen3-asr-1.7b"),
-            ("es", "parakeet-pro:nvidia_parakeet-v3"),
-        ):
-            with self.subTest(language=language):
-                self.log.unlink(missing_ok=True)
-                self.out = self.root / language
-                self.run_script(self.write_urls("missing"), "--language", language)
-
-                (call,) = self.calls("mw")
-                self.assertIn(model, call)
-                self.assertIn("--speakers", call)
 
     def test_only_audio_is_downloaded(self):
         self.run_script(self.write_urls("both"))
@@ -156,7 +144,7 @@ class TranscriptSettingTests(SingleVideoTestCase):
                 self.run_script(urls, "--macwhisper", mode, expect=int(mode == "never"))
 
                 for video_id in ("both", "manual", "auto", "missing"):
-                    saved = self.video_folder(video_id) / "Extras" / "macwhisper.json"
+                    saved = self.video_folder(video_id) / "Extras" / "macwhisper.srt"
                     self.assertEqual(saved.is_file(), video_id in transcribed, video_id)
 
     def test_failed_caption_download_counts_as_missing(self):
@@ -212,6 +200,84 @@ class TranscriptSettingTests(SingleVideoTestCase):
         self.assertEqual(report["import_source"], "manual")
         self.assertEqual(report["status"], "partial")
         self.assertEqual(report["sources"]["macwhisper"]["status"], "failed")
+
+
+class ModelAndFormatTests(SingleVideoTestCase):
+    def mw_call(self, *args):
+        """Transcribe a fresh copy of one video and return the mw arguments."""
+        self.log.unlink(missing_ok=True)
+        self.out = Path(tempfile.mkdtemp(dir=self.root))
+        self.run_script(self.write_urls("missing"), *args)
+        (call,) = self.calls("mw")
+        return call
+
+    def model_of(self, call):
+        return call[call.index("--model") + 1] if "--model" in call else None
+
+    def test_language_with_its_own_model_uses_it(self):
+        self.write_config(models={"default": "any:model", "ko": "ko:model", "es": "es:model"})
+
+        for language in ("ko", "es"):
+            with self.subTest(language=language):
+                call = self.mw_call("--language", language)
+                self.assertEqual(self.model_of(call), f"{language}:model")
+
+    def test_language_without_its_own_model_uses_the_default(self):
+        for language, other in (("ko", "es"), ("es", "ko")):
+            with self.subTest(language=language):
+                self.write_config(models={"default": "any:model", other: "other:model"})
+                call = self.mw_call("--language", language)
+                self.assertEqual(self.model_of(call), "any:model")
+
+    def test_model_option_overrides_the_config(self):
+        self.write_config(models={"default": "any:model", "es": "es:model"})
+
+        call = self.mw_call("--language", "es", "--model", "one:off")
+
+        self.assertEqual(self.model_of(call), "one:off")
+
+    def test_without_any_model_setting_macwhisper_chooses(self):
+        self.assertIsNone(self.model_of(self.mw_call()))
+
+    def test_srt_format_skips_speaker_detection(self):
+        call = self.mw_call()
+
+        self.assertEqual(call[call.index("--format") + 1], "srt")
+        self.assertIn("--no-speakers", call)
+        self.assertNotIn("--speakers", call)
+        self.assertIn("I think so", self.srt("missing"))
+
+    def test_json_format_requests_speakers(self):
+        self.write_config(transcription={"format": "json"})
+
+        call = self.mw_call()
+
+        self.assertEqual(call[call.index("--format") + 1], "json")
+        self.assertIn("--speakers", call)
+        self.assertTrue((self.video_folder("missing") / "Extras" / "macwhisper.json").is_file())
+
+    def test_json_without_pro_stops_with_advice_and_does_not_switch(self):
+        self.env["FAKE_MW_NO_PRO"] = "1"
+        self.write_config(transcription={"format": "json"})
+
+        result = self.run_script(self.write_urls("missing", "auto"), expect=2)
+
+        self.assertIn("not available in the free version", result.stderr)
+        self.assertIn("format = srt", result.stderr)
+        self.assertEqual(len(self.calls("mw")), 1)  # no retry, and no further videos
+
+    def test_saved_transcript_is_reused_after_changing_format(self):
+        urls = self.write_urls("missing")
+        self.write_config(transcription={"format": "json"})
+        self.run_script(urls)
+
+        self.write_config(transcription={"format": "srt"})
+        self.run_script(urls)
+        self.assertEqual(len(self.calls("mw")), 1)
+
+        self.run_script(urls, "--force")
+        extras = self.video_folder("missing") / "Extras"
+        self.assertEqual([f.name for f in extras.glob("macwhisper.*")], ["macwhisper.srt"])
 
 
 if __name__ == "__main__":

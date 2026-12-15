@@ -1,6 +1,9 @@
 """Unit tests for caption selection, transcript cleanup, grouping and quality checks."""
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 import helpers  # noqa: F401  (puts the project root on sys.path)
 
@@ -183,6 +186,32 @@ class GroupingTests(unittest.TestCase):
         source = [cue(1000, 13000, "Aunque, eh... me parece muy interesante, sí, sí.")]
 
         self.assertEqual(lingq.group_macwhisper_cues(source, "es"), source)
+
+
+class FormatTests(unittest.TestCase):
+    def test_json_and_srt_output_are_regrouped_the_same_way(self):
+        segments = [
+            cue(0, 250, "오늘"),
+            cue(400, 2200, "저녁에 무엇을"),
+            cue(2400, 2600, "먹을"),
+            cue(2800, 4300, "거예요?"),
+            cue(4500, 4800, "저는"),
+            cue(5000, 8000, "김밥을 먹었어요."),
+        ]
+        expected = [
+            cue(0, 4300, "오늘 저녁에 무엇을 먹을 거예요?"),
+            cue(4500, 8000, "저는 김밥을 먹었어요."),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            as_json = Path(td) / "macwhisper.json"
+            as_json.write_text(json.dumps({"segments": segments}), encoding="utf-8")
+            as_srt = Path(td) / "macwhisper.srt"
+            as_srt.write_text(lingq.render_srt(segments), encoding="utf-8")
+
+            for path in (as_json, as_srt):
+                with self.subTest(format=path.suffix):
+                    cues = lingq.read_transcript(path)
+                    self.assertEqual(lingq.group_macwhisper_cues(cues, "ko"), expected)
 
 
 class AuditWarningTests(unittest.TestCase):

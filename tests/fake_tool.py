@@ -8,6 +8,7 @@ FAKE_TOOL_LOG so tests can check what was run.
 Environment switches for simulating failures:
     FAKE_MANUAL_FAIL               manual caption downloads fail
     FAKE_MW_FAIL_IF_PATH_CONTAINS  transcription fails for matching audio paths
+    FAKE_MW_NO_PRO                 JSON export is refused, as without MacWhisper Pro
 """
 
 import json
@@ -102,9 +103,18 @@ def macwhisper(args):
     if failing and failing in value_after(args, "transcribe"):
         print("Simulated MacWhisper failure", file=sys.stderr)
         sys.exit(99)
-    pathlib.Path(value_after(args, "--output")).write_text(
-        json.dumps({"segments": MACWHISPER_SEGMENTS}), encoding="utf-8"
-    )
+    if os.environ.get("FAKE_MW_NO_PRO") and value_after(args, "--format") == "json":
+        print("Error: this format requires a MacWhisper Pro license.", file=sys.stderr)
+        sys.exit(1)
+    if value_after(args, "--format") == "json":
+        content = json.dumps({"segments": MACWHISPER_SEGMENTS})
+    else:
+        first, second = (segment["text"] for segment in MACWHISPER_SEGMENTS)
+        content = (
+            f"1\n00:00:00,000 --> 00:00:02,200\n{first}\n\n"
+            f"2\n00:00:02,300 --> 00:00:04,600\n{second}\n"
+        )
+    pathlib.Path(value_after(args, "--output")).write_text(content, encoding="utf-8")
 
 
 def main():

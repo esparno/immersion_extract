@@ -140,7 +140,7 @@ class PlaylistNamingTests(unittest.TestCase):
 
     def test_refuses_to_mix_languages_in_one_playlist_folder(self):
         info = {"id": "PLTEST123", "title": "Renamed Playlist"}
-        options = lingq.Options("es", [], False, "model", "never", ("manual",))
+        options = lingq.Options("es", [], False, None, "never", ("manual",), "srt")
         entries = [{"id": "abc", "title": "Episode", "url": "https://youtube.com/watch?v=abc"}]
 
         with tempfile.TemporaryDirectory() as td:
