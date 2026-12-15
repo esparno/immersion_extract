@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -28,7 +29,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 def build_parser() -> argparse.ArgumentParser:
     """Define the command-line options."""
     parser = argparse.ArgumentParser(
-        prog="run_lingq_videos.sh",
+        prog=os.environ.get("LINGQ_VIDEOS_COMMAND", "python3 -m lingq_videos"),
         description="YouTube → MP3 + timed SRT for LingQ (audio only, no video download)",
     )
     parser.add_argument(

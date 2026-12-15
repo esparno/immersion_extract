@@ -34,7 +34,8 @@ class FakeToolsTestCase(unittest.TestCase):
         shutil.copytree(
             PACKAGE, self.script_dir / "lingq_videos", ignore=shutil.ignore_patterns("__pycache__")
         )
-        shutil.copy2(ROOT / "run_lingq_videos.sh", self.script_dir)
+        for name in ("run_lingq_videos.sh", "install.sh"):
+            shutil.copy2(ROOT / name, self.script_dir)
         self.command = [sys.executable, "-m", "lingq_videos"]
 
         bin_dir = self.root / "bin"

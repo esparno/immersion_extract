@@ -16,5 +16,6 @@ while [ -h "$SOURCE" ]; do
 done
 SCRIPT_DIR="$(cd -P -- "$(dirname -- "$SOURCE")" && pwd)"
 
+export LINGQ_VIDEOS_COMMAND="$(basename "$0")"  # shown in --help
 export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
 /usr/bin/env python3 -m lingq_videos "$@"

@@ -12,7 +12,8 @@ You need macOS and [MacWhisper](https://macwhisper.com/) (free or Pro) with its 
 
 ```bash
 brew install python yt-dlp ffmpeg deno
-./run_lingq_videos.sh --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --language es
+bash install.sh
+immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --language es
 ```
 
 Import the MP3 and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's folder in `~/Lingq_Videos`, into LingQ.
@@ -47,15 +48,21 @@ Windows and Linux are not supported by the current MacWhisper workflow.
 
 ## Installation
 
-### 1. Get the project
+### 1. Install the command
 
-Open Terminal in the project folder, then make the launcher executable:
+Open Terminal in the project folder and run:
 
 ```bash
-chmod +x run_lingq_videos.sh
+bash install.sh
 ```
 
-The examples below assume you are in that directory. The launcher can also be invoked by its relative or absolute path from another directory.
+This adds a command named `immersion-extract` that works from any folder. It is a link to this project, so changes you make to the code apply the next time you run it, with nothing to reinstall. If you move or delete the project folder, run `bash install.sh` again from its new location.
+
+- The command goes in `~/.local/bin`. If that folder isn't on your `PATH`, the script tells you the line to add.
+- `bash install.sh --dir FOLDER` puts the command in a different folder.
+- `bash install.sh --uninstall` removes the command.
+
+You can also skip this step and run `immersion-extract` from the project folder instead of `immersion-extract`.
 
 ### 2. Install command-line tools
 
@@ -84,7 +91,7 @@ ffmpeg -version
 ffprobe -version
 deno --version
 mw version
-./run_lingq_videos.sh --help
+immersion-extract --help
 ```
 
 All required executables must be on your `PATH`. Before starting a large playlist, test the workflow with a single video and verify one import in LingQ.
@@ -94,13 +101,13 @@ All required executables must be on your `PATH`. Before starting a large playlis
 ### Process an entire YouTube playlist
 
 ```bash
-./run_lingq_videos.sh --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --language es
+immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --language es
 ```
 
 Short aliases are also supported:
 
 ```bash
-./run_lingq_videos.sh --pl 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -l ko
+immersion-extract --pl 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -l ko
 ```
 
 Replace `PLAYLIST_ID` with a real playlist ID. The script processes accessible, unique video IDs in playlist order. Invalid or unavailable entries may be skipped or reported as failed. Completed episodes are retained if others fail.
@@ -117,13 +124,13 @@ Blank lines and lines beginning with `#` are ignored. Duplicate URL strings are 
 
 ```bash
 # Korean (default)
-./run_lingq_videos.sh
+immersion-extract
 
 # Spanish
-./run_lingq_videos.sh --language es
+immersion-extract --language es
 
 # Use a different URL-list file
-./run_lingq_videos.sh ~/Documents/my_video_urls.txt -l es
+immersion-extract ~/Documents/my_video_urls.txt -l es
 ```
 
 Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs to prevent the shell from interpreting `?` or `&`.
@@ -151,27 +158,27 @@ Supported browsers: `chrome`, `firefox`, `safari`, `brave`, `edge`. The browser 
 
 ```bash
 # Use another browser
-./run_lingq_videos.sh -l es -b safari
+immersion-extract -l es -b safari
 
 # Use a public video list without browser cookies
-./run_lingq_videos.sh -l es --no-browser-cookies
+immersion-extract -l es --no-browser-cookies
 
 # Customize model and destination
-./run_lingq_videos.sh -l es \
+immersion-extract -l es \
   --model parakeet-pro:nvidia_parakeet-v3 \
   --output-dir "$HOME/Documents/Lingq_Videos"
 
 # Re-transcribe previously downloaded audio
-./run_lingq_videos.sh -l es --force
+immersion-extract -l es --force
 
 # Do 10 videos at a time: run it again for the next 10
-./run_lingq_videos.sh --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10
+immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10
 
 # Try the failed videos again, still 10 at a time
-./run_lingq_videos.sh --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10 --retry
+immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10 --retry
 
 # Put a list of URLs into one folder of MP3/SRT pairs, with a name you choose
-./run_lingq_videos.sh --layout bulk --batch-name "Week 1"
+immersion-extract --layout bulk --batch-name "Week 1"
 ```
 
 ### YouTube authentication
