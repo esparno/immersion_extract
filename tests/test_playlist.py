@@ -112,6 +112,41 @@ class PlaylistTests(FakeToolsTestCase):
         self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 3)
         self.assertEqual(len(self.calls("mw")), 2)
 
+    def test_episode_layout_gives_each_video_its_own_folder(self):
+        self.write_config(output={"playlist_layout": "episode"})
+
+        self.run_script("--pl", PLAYLIST_URL)
+
+        folder = self.playlist_folder()
+        self.assertEqual(
+            sorted(f.name for f in folder.iterdir()),
+            sorted(
+                [
+                    "Extras",
+                    "episodes.txt",
+                    "report.json",
+                    MANUAL_STEM,
+                    f"{MANUAL_STEM} [auto]",
+                    f"{MANUAL_STEM} [missing]",
+                ]
+            ),
+        )
+        episode = folder / MANUAL_STEM
+        self.assertEqual(
+            sorted(f.name for f in episode.iterdir()),
+            sorted(["Extras", "info.txt", f"{MANUAL_STEM}.mp3", f"{MANUAL_STEM}.srt"]),
+        )
+        self.assertIn(
+            "URL: https://www.youtube.com/watch?v=both", (episode / "info.txt").read_text()
+        )
+
+    def test_layout_option_overrides_the_config(self):
+        self.write_config(output={"playlist_layout": "episode"})
+
+        self.run_script("--pl", PLAYLIST_URL, "--layout", "bulk")
+
+        self.assertEqual(len(self.bulk_names()), 6)
+
     def test_episodes_using_automatic_captions_are_listed(self):
         self.run_script("--pl", PLAYLIST_URL, "--macwhisper", "never", expect=1)
 
@@ -140,14 +175,14 @@ class PlaylistNamingTests(unittest.TestCase):
 
     def test_refuses_to_mix_languages_in_one_playlist_folder(self):
         info = {"id": "PLTEST123", "title": "Renamed Playlist"}
-        options = lingq.Options("es", [], False, None, "never", ("manual",), "srt")
+        options = lingq.Options("es", [], False, None, "never", ("manual",), "srt", "bulk")
         entries = [{"id": "abc", "title": "Episode", "url": "https://youtube.com/watch?v=abc"}]
 
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             extras = base / "Old Playlist Title__PLTEST123" / "Extras"
             extras.mkdir(parents=True)
-            (extras / "playlist.json").write_text(json.dumps({"language": "ko"}))
+            (extras / "folder.json").write_text(json.dumps({"language": "ko"}))
 
             with (
                 patch.object(lingq, "get_playlist_info", return_value=(info, entries)),

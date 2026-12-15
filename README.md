@@ -133,6 +133,8 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--language {ko,es}`, `-l {ko,es}` | Transcript language | `ko` |
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
 | `--model MODEL_ID` | Override the MacWhisper model | `config.ini` setting, else the app's selection |
+| `--layout {bulk,episode}` | Organize output as one folder of pairs, or a folder per video | `config.ini` setting, else `bulk` for playlists and `episode` for URL lists |
+| `--batch-name NAME` | Folder name for a URL-list run with the bulk layout | The first video's title |
 | `--macwhisper MODE` | When to transcribe: `always`, `no_manual`, `missing_any`, `never` | `config.ini` setting, else `no_manual` |
 | `--browser NAME`, `-b NAME`, `--cookies-from-browser NAME` | Browser from which yt-dlp reads cookies | `chrome` |
 | `--no-browser-cookies` | Disable browser cookie extraction | Off |
@@ -174,6 +176,7 @@ cp config.example.ini config.ini
 | Setting | Values | Default |
 | --- | --- | --- |
 | `directory` under `[output]` | Where output goes, including the folder's name | `~/Lingq_Videos` |
+| `playlist_layout`, `urls_layout` under `[output]` | `bulk` (one folder of matching MP3/SRT pairs) or `episode` (a folder per video) | `bulk` and `episode` |
 | `macwhisper` under `[transcription]` | When to transcribe (below) | `no_manual` |
 | `format` under `[transcription]` | `srt` (works without Pro) or `json` (needs Pro, detects speakers) | `srt` |
 | `default`, `ko`, `es` under `[models]` | MacWhisper model IDs; a language setting wins over `default` | The model selected in the app |
@@ -192,7 +195,9 @@ The first source in `priority` that is available becomes the episode's SRT. Leav
 
 ## Output and LingQ import
 
-### Playlist mode
+The layout setting chooses between two arrangements. Playlists default to `bulk` and URL lists to `episode`.
+
+### Bulk layout
 
 ```text
 Playlist Title__PLAYLIST_ID/
@@ -201,20 +206,26 @@ Playlist Title__PLAYLIST_ID/
 │   ├── Episode One.srt
 │   ├── Episode Two.mp3
 │   └── Episode Two.srt
-├── Extras/              # original captions, MacWhisper JSON and details, per episode
+├── Extras/              # original captions, MacWhisper output and details, per episode
 ├── episodes.txt         # title and URL of every episode
 └── report.json          # summary, including failures
 ```
 
-### URL-list mode
+A URL list in bulk layout is arranged the same way. Its folder is named after the first video, or by `--batch-name`.
+
+### Episode layout
 
 ```text
 Video Title__VIDEO_ID/
 ├── Video Title.mp3
 ├── Video Title.srt
 ├── info.txt             # title and URL
-└── Extras/              # original captions, MacWhisper JSON and details
+└── Extras/              # original captions, MacWhisper output and details
 ```
+
+For a playlist in episode layout, each video's folder is inside the playlist folder, beside `episodes.txt` and `report.json`.
+
+Changing the layout and rerunning treats the videos as new, so they will be downloaded and transcribed again.
 
 An episode with no usable transcript gets no SRT. In playlist mode it is also left out of `LingQ_Bulk_Import/`.
 

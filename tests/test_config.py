@@ -29,6 +29,14 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual(settings.transcript_format, "srt")
         self.assertEqual(settings.models, {})
 
+    def test_layout_settings(self):
+        defaults = lingq.load_settings(self.config)
+        self.assertEqual((defaults.playlist_layout, defaults.urls_layout), ("bulk", "episode"))
+
+        settings = self.load("[output]\nplaylist_layout = Episode\nurls_layout = bulk\n")
+
+        self.assertEqual((settings.playlist_layout, settings.urls_layout), ("episode", "bulk"))
+
     def test_format_and_model_settings(self):
         settings = self.load("[transcription]\nformat = JSON\n[models]\ndefault = a:b\nko = c:d\n")
 
@@ -65,6 +73,7 @@ class ConfigFileTests(unittest.TestCase):
             "[import]\npriority = manual, manual\n",
             "[import]\npriority = ,\n",
             "[transcription]\nformat = docx\n",
+            "[output]\nplaylist_layout = folders\n",
             "[models]\nfr = a:b\n",
         )
         for content in mistakes:

@@ -30,13 +30,17 @@ LANGUAGES = ("ko", "es")
 # MacWhisper export formats. JSON needs Pro and is the only one used with speaker detection.
 TRANSCRIPT_FORMATS = ("json", "srt")
 DEFAULT_FORMAT = "srt"
+# Bulk: one folder of MP3/SRT pairs. Episode: one folder per video.
+LAYOUTS = ("bulk", "episode")
+DEFAULT_PLAYLIST_LAYOUT = "bulk"
+DEFAULT_URLS_LAYOUT = "episode"
 # When to run MacWhisper, and which transcript becomes the episode's SRT.
 MACWHISPER_MODES = ("always", "no_manual", "missing_any", "never")
 TRANSCRIPT_SOURCES = ("manual", "macwhisper", "auto")
 DEFAULT_MACWHISPER = "no_manual"
 DEFAULT_PRIORITY = ("manual", "macwhisper", "auto")
 CONFIG_KEYS = {
-    "output": {"directory"},
+    "output": {"directory", "playlist_layout", "urls_layout"},
     "transcription": {"macwhisper", "format"},
     "models": {"default", *LANGUAGES},
     "import": {"priority"},
@@ -99,6 +103,8 @@ class Settings:
     priority: tuple[str, ...]
     transcript_format: str
     models: dict[str, str]
+    playlist_layout: str
+    urls_layout: str
 
 
 @dataclass(frozen=True)
@@ -112,6 +118,7 @@ class Options:
     macwhisper: str
     priority: tuple[str, ...]
     transcript_format: str
+    layout: str
 
 
 class ProRequiredError(WorkflowError):
@@ -984,44 +991,64 @@ def write_episode_list(folder: Path, entries: list[dict[str, str]]) -> None:
     save_text_atomic(folder / "episodes.txt", "\n\n".join(blocks) + "\n")
 
 
-def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int:
-    """Process every video in a playlist and write a summary report.
+def process_collection(
+    folder: Path,
+    title: str,
+    episodes: list[dict[str, str]],
+    options: Options,
+    report_extra: dict[str, Any],
+    known_info: dict[str, dict[str, Any]] | None = None,
+) -> int:
+    """Process a group of videos into one folder (a playlist, or a batch of URLs).
 
     Returns the exit status: 0 if all episodes completed, otherwise 1.
     """
-    info, episodes = get_playlist_info(playlist_url, options.cookies)
-    playlist_id = slug(str(info.get("id") or "playlist"))
-    title = " ".join(str(info.get("title") or "YouTube Playlist").split())
-    # Reuse an existing playlist folder by ID even if YouTube renamed the playlist.
-    # The ID suffix prevents collisions between identically named playlists.
-    existing = sorted(p for p in base_dir.glob(f"*__{playlist_id}") if p.is_dir())
-    folder = existing[0] if existing else base_dir / f"{slug(title)}__{playlist_id}"
-    check_layout(folder, ("Reports", "MP3"))
+    known_info = known_info or {}
     extras = folder / EXTRAS_FOLDER
     bulk = folder / BULK_FOLDER
-    state_file = extras / "playlist.json"
+    state_file = extras / "folder.json"
     check_language(read_saved_json(state_file), options.language, folder)
     extras.mkdir(parents=True, exist_ok=True)
-    bulk.mkdir(exist_ok=True)
+    if options.layout == "bulk":
+        bulk.mkdir(exist_ok=True)
     # Written before processing, so an interrupted run still records its language.
-    write_manifest(state_file, {"language": options.language, "playlist_id": playlist_id})
+    write_manifest(state_file, {"language": options.language})
     names_file = extras / "filenames.json"
     names = load_episode_names(names_file)
     write_episode_list(folder, episodes)
-    print(f"Playlist: {title} | {len(episodes)} videos | {folder}", flush=True)
+    print(f"{title} | {len(episodes)} videos | {folder}", flush=True)
     successes = 0
+    pairs = 0
     failures = []
     used_auto = []
     for index, episode in enumerate(episodes, 1):
         print(f"[{index}/{len(episodes)}] {episode['title']}", flush=True)
         try:
-            video_info = get_info(episode["url"], options.cookies)
+            video_info = known_info.get(episode["url"]) or get_info(episode["url"], options.cookies)
+            episode.setdefault("id", str(video_info["id"]))
             # Favor the exact full video title over possible flat-list placeholders.
             episode["title"] = " ".join(str(video_info.get("title") or episode["title"]).split())
+            episode["url"] = str(video_info.get("webpage_url") or episode["url"])
             stem = choose_episode_stem(episode["id"], episode["title"], names)
             write_manifest(names_file, names)  # persist after every completed title lookup
+            if options.layout == "bulk":
+                deliver_dir, episode_extras = bulk, extras / stem
+                info_dir = episode_extras
+            else:
+                deliver_dir = info_dir = folder / stem
+                episode_extras = deliver_dir / EXTRAS_FOLDER
+            info_dir.mkdir(parents=True, exist_ok=True)
+            save_text_atomic(
+                info_dir / "info.txt", f"Title: {episode['title']}\nURL: {episode['url']}\n"
+            )
             result = process_episode(
-                episode["url"], video_info, stem, bulk, extras / stem, options, pairs_only=True
+                episode["url"],
+                video_info,
+                stem,
+                deliver_dir,
+                episode_extras,
+                options,
+                pairs_only=options.layout == "bulk",
             )
         except ProRequiredError:
             raise
@@ -1033,12 +1060,14 @@ def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int
         else:
             failures.append(
                 {
-                    "id": episode["id"],
+                    "id": episode.get("id"),
                     "title": episode["title"],
                     "status": result["status"],
                     "errors": result.get("errors", []),
                 }
             )
+        if result.get("import_source"):
+            pairs += 1
         if result.get("import_source") == "auto":
             used_auto.append(episode["title"])
         # Keep URL/title index up to date even if a later episode fails.
@@ -1046,9 +1075,8 @@ def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int
     write_manifest(
         folder / "report.json",
         {
-            "playlist_title": title,
-            "playlist_id": playlist_id,
-            "playlist_url": playlist_url,
+            "title": title,
+            **report_extra,
             "language": options.language,
             "total": len(episodes),
             "complete": successes,
@@ -1058,16 +1086,53 @@ def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int
             "updated_utc": utc_now(),
         },
     )
-    pairs = len(list(bulk.glob("*.srt")))
+    where = bulk if options.layout == "bulk" else folder
     print(
-        f"\nPlaylist finished: {successes} fully complete; {len(failures)} partial/failed."
-        f"\nMP3/SRT pairs ready to import: {pairs}, in {bulk}"
+        f"\nFinished: {successes} fully complete; {len(failures)} partial/failed."
+        f"\nMP3/SRT pairs ready to import: {pairs}, in {where}"
     )
     if used_auto:
         print(f"Episodes using automatic captions (see report.json): {len(used_auto)}")
     for failure in failures:
         print(f"  {failure['title']}: {'; '.join(failure['errors'])}", file=sys.stderr)
     return 1 if failures else 0
+
+
+def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int:
+    """Process every video in a playlist into a folder named after it."""
+    info, episodes = get_playlist_info(playlist_url, options.cookies)
+    playlist_id = slug(str(info.get("id") or "playlist"))
+    title = " ".join(str(info.get("title") or "YouTube Playlist").split())
+    # Reuse an existing playlist folder by ID even if YouTube renamed the playlist.
+    # The ID suffix prevents collisions between identically named playlists.
+    existing = sorted(p for p in base_dir.glob(f"*__{playlist_id}") if p.is_dir())
+    folder = existing[0] if existing else base_dir / f"{slug(title)}__{playlist_id}"
+    check_layout(folder, ("Reports", "MP3"))
+    extra = {"playlist_id": playlist_id, "playlist_url": playlist_url}
+    return process_collection(folder, title, episodes, options, extra)
+
+
+def process_url_batch(
+    urls: list[str], base_dir: Path, options: Options, batch_name: str | None
+) -> int:
+    """Process a list of URLs into one folder, like a playlist.
+
+    The folder is named by batch_name, or after the first video.
+    """
+    known_info = {}
+    if batch_name:
+        name = slug(batch_name)
+    else:
+        print(f"\nChecking: {urls[0]}", flush=True)
+        try:
+            known_info[urls[0]] = get_info(urls[0], options.cookies)
+        except WorkflowError as exc:
+            raise WorkflowError(
+                f"Cannot name the folder after the first video ({exc}); use --batch-name"
+            ) from exc
+        name = slug(str(known_info[urls[0]].get("title") or "Untitled Video"))
+    episodes = [{"url": url, "title": url} for url in urls]
+    return process_collection(base_dir / name, name, episodes, options, {}, known_info)
 
 
 def load_settings(config_file: Path) -> Settings:
@@ -1104,9 +1169,29 @@ def load_settings(config_file: Path) -> Settings:
         raise WorkflowError(
             f"Cannot read {config_file}: format must be one of: {', '.join(TRANSCRIPT_FORMATS)}"
         )
+    layouts = {
+        key: values.get(key, default).lower()
+        for key, default in (
+            ("playlist_layout", DEFAULT_PLAYLIST_LAYOUT),
+            ("urls_layout", DEFAULT_URLS_LAYOUT),
+        )
+    }
+    for key, value in layouts.items():
+        if value not in LAYOUTS:
+            raise WorkflowError(
+                f"Cannot read {config_file}: {key} must be one of: {', '.join(LAYOUTS)}"
+            )
     directory = Path(values.get("directory", DEFAULT_OUTPUT_DIR)).expanduser()
     models = {key: values[key] for key in ("default", *LANGUAGES) if key in values}
-    return Settings(config_file.parent / directory, macwhisper, priority, transcript_format, models)
+    return Settings(
+        config_file.parent / directory,
+        macwhisper,
+        priority,
+        transcript_format,
+        models,
+        layouts["playlist_layout"],
+        layouts["urls_layout"],
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1125,7 +1210,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--playlist",
         "--pl",
         metavar="YOUTUBE_PLAYLIST_URL",
-        help="Process an entire playlist into one bulk import folder",
+        help="Process an entire playlist",
     )
     parser.add_argument(
         "--language",
@@ -1138,6 +1223,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         help=f"Destination (default: {CONFIG_FILENAME} setting, else {DEFAULT_OUTPUT_DIR})",
+    )
+    parser.add_argument(
+        "--layout",
+        choices=LAYOUTS,
+        help="bulk: one folder of MP3/SRT pairs; episode: a folder per video "
+        f"(default: {CONFIG_FILENAME} setting, else bulk for playlists and episode for URL lists)",
+    )
+    parser.add_argument(
+        "--batch-name",
+        help="Name for the folder of a URL-list run with the bulk layout "
+        "(default: the first video's title)",
     )
     parser.add_argument("--model", help="Override the MacWhisper model ID for this run")
     parser.add_argument(
@@ -1185,7 +1281,10 @@ def read_url_file(path: Path) -> list[str]:
 
 
 def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
-    """Process each video, continuing past failures. Return the exit status."""
+    """Process each video into its own folder, continuing past failures.
+
+    Returns the exit status.
+    """
     successes = 0
     failures = []
     for i, url in enumerate(urls, 1):
@@ -1216,9 +1315,14 @@ def main(argv: list[str] | None = None) -> int:
         ensure_tools()
         if args.playlist and args.urls is not None:
             raise WorkflowError("Use either a URL-list file or --playlist/--pl, not both")
-        # Read the inputs first so a bad file fails before anything is created.
-        urls = [] if args.playlist else read_url_file(args.urls or script_dir / "youtube_urls.txt")
         settings = load_settings(script_dir / CONFIG_FILENAME)
+        layout = args.layout or (
+            settings.playlist_layout if args.playlist else settings.urls_layout
+        )
+        if args.batch_name and (args.playlist or layout != "bulk"):
+            raise WorkflowError("--batch-name only applies to a URL list with the bulk layout")
+        # Read the inputs before creating anything, so a bad file fails cleanly.
+        urls = [] if args.playlist else read_url_file(args.urls or script_dir / "youtube_urls.txt")
         options = Options(
             language=args.language,
             cookies=[] if args.no_browser_cookies else ["--cookies-from-browser", args.browser],
@@ -1229,6 +1333,7 @@ def main(argv: list[str] | None = None) -> int:
             macwhisper=args.macwhisper or settings.macwhisper,
             priority=settings.priority,
             transcript_format=settings.transcript_format,
+            layout=layout,
         )
         base_dir = (args.output_dir or settings.output_dir).expanduser().resolve()
         base_dir.mkdir(parents=True, exist_ok=True)
@@ -1239,6 +1344,8 @@ def main(argv: list[str] | None = None) -> int:
             f"Found {len(urls)} URLs | language={args.language} | "
             f"folder={base_dir} | cookies={auth}"
         )
+        if layout == "bulk":
+            return process_url_batch(urls, base_dir, options, args.batch_name)
         return process_url_list(urls, base_dir, options)
     except WorkflowError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

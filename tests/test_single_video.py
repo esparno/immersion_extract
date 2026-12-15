@@ -280,5 +280,66 @@ class ModelAndFormatTests(SingleVideoTestCase):
         self.assertEqual([f.name for f in extras.glob("macwhisper.*")], ["macwhisper.srt"])
 
 
+class BulkBatchTests(SingleVideoTestCase):
+    def batch_folder(self, name=STEM):
+        return self.out / name
+
+    def bulk_names(self, name=STEM):
+        return sorted(f.name for f in (self.batch_folder(name) / "LingQ_Bulk_Import").iterdir())
+
+    def test_urls_in_bulk_layout_share_a_folder_named_after_the_first_video(self):
+        self.run_script(self.write_urls("both", "missing"), "--layout", "bulk")
+
+        folder = self.batch_folder()
+        self.assertEqual(
+            sorted(f.name for f in folder.iterdir()),
+            ["Extras", "LingQ_Bulk_Import", "episodes.txt", "report.json"],
+        )
+        second = f"{STEM} [abcmissing]"
+        self.assertEqual(
+            self.bulk_names(),
+            sorted([f"{STEM}.mp3", f"{STEM}.srt", f"{second}.mp3", f"{second}.srt"]),
+        )
+        self.assertEqual(len(list((folder / "Extras").rglob("info.txt"))), 2)
+        report = self.read_json(folder / "report.json")
+        self.assertEqual((report["total"], report["complete"]), (2, 2))
+
+    def test_batch_name_option_names_the_folder(self):
+        self.run_script(self.write_urls("both"), "--layout", "bulk", "--batch-name", "Week 1")
+
+        self.assertEqual(self.bulk_names("Week 1"), [f"{STEM}.mp3", f"{STEM}.srt"])
+        self.assertFalse(self.batch_folder().exists())
+
+    def test_layout_comes_from_the_config_and_the_option_overrides_it(self):
+        urls = self.write_urls("both")
+        self.write_config(output={"urls_layout": "bulk"})
+        self.run_script(urls)
+        self.assertTrue((self.batch_folder() / "LingQ_Bulk_Import").is_dir())
+
+        self.out = self.root / "other"
+        self.run_script(urls, "--layout", "episode")
+        self.assertTrue((self.video_folder("both") / f"{STEM}.srt").is_file())
+
+    def test_rerun_reuses_what_was_saved(self):
+        urls = self.write_urls("both", "missing")
+        self.run_script(urls, "--layout", "bulk")
+        first_run = len(self.calls())
+
+        self.run_script(urls, "--layout", "bulk")
+
+        for call in self.calls()[first_run:]:
+            self.assertNotEqual(call[0], "mw")
+            self.assertNotIn("--extract-audio", call)
+
+    def test_batch_name_needs_the_bulk_layout_and_a_url_list(self):
+        for options in (
+            ("--batch-name", "x"),
+            ("--pl", "https://example.com/pl", "--layout", "bulk", "--batch-name", "x"),
+        ):
+            with self.subTest(options=options):
+                result = self.run_script(*options, expect=2)
+                self.assertIn("--batch-name only applies", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
