@@ -1,0 +1,66 @@
+"""Running the external programs: yt-dlp, ffmpeg and ffprobe.
+
+Other modules call run() as tools.run() so tests can replace it."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+from .errors import WorkflowError
+
+
+def run(command: list[str], *, capture: bool = False) -> str:
+    """Run a shell-free subprocess; never mix stderr/progress into transcript data."""
+    display = " ".join(repr(a) if " " in a else a for a in command[:4])
+    print(f"    $ {display}{' ...' if len(command) > 4 else ''}", flush=True)
+    try:
+        if capture:
+            result = subprocess.run(
+                command,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            if result.returncode:
+                detail = (result.stderr or result.stdout).strip()[-1800:]
+                raise WorkflowError(f"Command failed ({result.returncode}): {detail}")
+            return result.stdout
+        result = subprocess.run(command, check=False)
+        if result.returncode:
+            raise WorkflowError(f"Command failed ({result.returncode}): {command[0]}")
+        return ""
+    except FileNotFoundError as exc:
+        raise WorkflowError(f"Missing command: {exc.filename}") from exc
+
+
+def ensure_tools() -> None:
+    """Stop early if yt-dlp, ffmpeg or ffprobe is not installed."""
+    missing = [app for app in ("yt-dlp", "ffmpeg", "ffprobe") if not shutil.which(app)]
+    if missing:
+        raise WorkflowError(
+            f"Install these tools first: {', '.join(missing)}. Example: brew install yt-dlp ffmpeg"
+        )
+
+
+def audio_duration_ms(path: Path) -> int | None:
+    """Return the audio length in milliseconds, or None if it can't be read."""
+    try:
+        output = run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(path),
+            ],
+            capture=True,
+        )
+        return max(0, int(float(output.strip()) * 1000))
+    except (WorkflowError, ValueError):
+        return None

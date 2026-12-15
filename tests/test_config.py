@@ -7,7 +7,7 @@ from pathlib import Path
 
 from helpers import ROOT, FakeToolsTestCase
 
-import lingq_videos as lingq
+from lingq_videos import errors, settings
 
 
 class ConfigFileTests(unittest.TestCase):
@@ -18,42 +18,42 @@ class ConfigFileTests(unittest.TestCase):
 
     def load(self, content):
         self.config.write_text(content, encoding="utf-8")
-        return lingq.load_settings(self.config)
+        return settings.load_settings(self.config)
 
     def test_defaults_without_a_config_file(self):
-        settings = lingq.load_settings(self.config)
+        loaded = settings.load_settings(self.config)
 
-        self.assertEqual(settings.output_dir, Path.home() / "Lingq_Videos")
-        self.assertEqual(settings.macwhisper, "no_manual")
-        self.assertEqual(settings.priority, ("manual", "macwhisper", "auto"))
-        self.assertEqual(settings.transcript_format, "srt")
-        self.assertEqual(settings.models, {})
+        self.assertEqual(loaded.output_dir, Path.home() / "Lingq_Videos")
+        self.assertEqual(loaded.macwhisper, "no_manual")
+        self.assertEqual(loaded.priority, ("manual", "macwhisper", "auto"))
+        self.assertEqual(loaded.transcript_format, "srt")
+        self.assertEqual(loaded.models, {})
 
     def test_limit_settings(self):
-        defaults = lingq.load_settings(self.config)
+        defaults = settings.load_settings(self.config)
         self.assertEqual((defaults.playlist_limit, defaults.urls_limit), (None, None))
 
-        settings = self.load("[limits]\nplaylist = 10\nurls = 0\n")
-        self.assertEqual((settings.playlist_limit, settings.urls_limit), (10, None))
+        loaded = self.load("[limits]\nplaylist = 10\nurls = 0\n")
+        self.assertEqual((loaded.playlist_limit, loaded.urls_limit), (10, None))
 
         for value in ("-5", ""):
             with self.subTest(value=value):
-                settings = self.load(f"[limits]\nplaylist = {value}\n")
-                self.assertIsNone(settings.playlist_limit)
+                loaded = self.load(f"[limits]\nplaylist = {value}\n")
+                self.assertIsNone(loaded.playlist_limit)
 
     def test_layout_settings(self):
-        defaults = lingq.load_settings(self.config)
+        defaults = settings.load_settings(self.config)
         self.assertEqual((defaults.playlist_layout, defaults.urls_layout), ("bulk", "episode"))
 
-        settings = self.load("[output]\nplaylist_layout = Episode\nurls_layout = bulk\n")
+        loaded = self.load("[output]\nplaylist_layout = Episode\nurls_layout = bulk\n")
 
-        self.assertEqual((settings.playlist_layout, settings.urls_layout), ("episode", "bulk"))
+        self.assertEqual((loaded.playlist_layout, loaded.urls_layout), ("episode", "bulk"))
 
     def test_format_and_model_settings(self):
-        settings = self.load("[transcription]\nformat = JSON\n[models]\ndefault = a:b\nko = c:d\n")
+        loaded = self.load("[transcription]\nformat = JSON\n[models]\ndefault = a:b\nko = c:d\n")
 
-        self.assertEqual(settings.transcript_format, "json")
-        self.assertEqual(settings.models, {"default": "a:b", "ko": "c:d"})
+        self.assertEqual(loaded.transcript_format, "json")
+        self.assertEqual(loaded.models, {"default": "a:b", "ko": "c:d"})
 
     def test_output_directory(self):
         cases = {
@@ -63,16 +63,16 @@ class ConfigFileTests(unittest.TestCase):
         }
         for value, expected in cases.items():
             with self.subTest(value=value):
-                settings = self.load(f"[output]\ndirectory = {value}\n")
-                self.assertEqual(settings.output_dir, expected)
+                loaded = self.load(f"[output]\ndirectory = {value}\n")
+                self.assertEqual(loaded.output_dir, expected)
 
     def test_transcription_and_priority_settings(self):
-        settings = self.load(
+        loaded = self.load(
             "[transcription]\nmacwhisper = Always\n[import]\npriority = macwhisper, manual\n"
         )
 
-        self.assertEqual(settings.macwhisper, "always")
-        self.assertEqual(settings.priority, ("macwhisper", "manual"))
+        self.assertEqual(loaded.macwhisper, "always")
+        self.assertEqual(loaded.priority, ("macwhisper", "manual"))
 
     def test_mistakes_are_reported_instead_of_ignored(self):
         mistakes = (
@@ -91,16 +91,16 @@ class ConfigFileTests(unittest.TestCase):
             "[models]\nfr = a:b\n",
         )
         for content in mistakes:
-            with self.subTest(content=content), self.assertRaises(lingq.WorkflowError):
+            with self.subTest(content=content), self.assertRaises(errors.WorkflowError):
                 self.load(content)
 
     def test_example_file_works_without_macwhisper_pro(self):
         shutil.copyfile(ROOT / "config.example.ini", self.config)
 
-        settings = lingq.load_settings(self.config)
+        loaded = settings.load_settings(self.config)
 
-        self.assertEqual(settings.transcript_format, "srt")
-        self.assertEqual(settings.models, {"default": "whisperkit:openai_whisper-small"})
+        self.assertEqual(loaded.transcript_format, "srt")
+        self.assertEqual(loaded.models, {"default": "whisperkit:openai_whisper-small"})
 
 
 class OutputFolderTests(FakeToolsTestCase):

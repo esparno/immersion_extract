@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 from helpers import FakeToolsTestCase
 
-import lingq_videos as lingq
+from lingq_videos import errors, runs, settings, youtube
+
 
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLTEST123"
 # The first episode keeps the plain title and is the only one with manual captions.
@@ -204,16 +205,16 @@ class PlaylistTests(FakeToolsTestCase):
 class PlaylistNamingTests(unittest.TestCase):
     def test_duplicate_titles_get_stable_filenames(self):
         names = {}
-        first = lingq.choose_episode_stem("abc1", "Conversation One", names)
-        second = lingq.choose_episode_stem("abc2", "Conversation One", names)
+        first = runs.choose_episode_stem("abc1", "Conversation One", names)
+        second = runs.choose_episode_stem("abc2", "Conversation One", names)
 
         self.assertEqual(first, "Conversation One")
         self.assertEqual(second, "Conversation One [abc2]")
-        self.assertEqual(lingq.choose_episode_stem("abc1", "Renamed Video", names), first)
+        self.assertEqual(runs.choose_episode_stem("abc1", "Renamed Video", names), first)
 
     def test_refuses_to_mix_languages_in_one_playlist_folder(self):
         info = {"id": "PLTEST123", "title": "Renamed Playlist"}
-        options = lingq.Options("es", [], False, None, "never", ("manual",), "srt", "bulk")
+        options = settings.Options("es", [], False, None, "never", ("manual",), "srt", "bulk")
         entries = [{"id": "abc", "title": "Episode", "url": "https://youtube.com/watch?v=abc"}]
 
         with tempfile.TemporaryDirectory() as td:
@@ -223,10 +224,10 @@ class PlaylistNamingTests(unittest.TestCase):
             (extras / "folder.json").write_text(json.dumps({"language": "ko"}))
 
             with (
-                patch.object(lingq, "get_playlist_info", return_value=(info, entries)),
-                self.assertRaisesRegex(lingq.WorkflowError, "already contains ko transcripts"),
+                patch.object(youtube, "get_playlist_info", return_value=(info, entries)),
+                self.assertRaisesRegex(errors.WorkflowError, "already contains ko transcripts"),
             ):
-                lingq.process_playlist(PLAYLIST_URL, base, options)
+                runs.process_playlist(PLAYLIST_URL, base, options)
 
 
 if __name__ == "__main__":

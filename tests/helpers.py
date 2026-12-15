@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / "lingq_videos.py"
+PACKAGE = ROOT / "lingq_videos"
 FAKE_TOOL = Path(__file__).with_name("fake_tool.py")
 
 # Make lingq_videos importable however the tests are launched.
@@ -28,11 +28,13 @@ class FakeToolsTestCase(unittest.TestCase):
         self.out = self.root / "Lingq_Videos"
         self.log = self.root / "tools.log"
 
-        # A private copy of the script, so a real config.ini can't affect tests.
+        # A private copy of the program, so a real config.ini can't affect tests.
         self.script_dir = self.root / "script"
         self.script_dir.mkdir()
-        self.script = self.script_dir / "lingq_videos.py"
-        shutil.copyfile(SCRIPT, self.script)
+        shutil.copytree(
+            PACKAGE, self.script_dir / "lingq_videos", ignore=shutil.ignore_patterns("__pycache__")
+        )
+        self.command = [sys.executable, "-m", "lingq_videos"]
 
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
@@ -50,10 +52,10 @@ class FakeToolsTestCase(unittest.TestCase):
         """Run the script, assert its exit code and return the completed process."""
         output_args = ["--output-dir", str(self.out)] if pass_output_dir else []
         result = subprocess.run(
-            [sys.executable, str(self.script), *output_args, *map(str, args)],
+            [*self.command, *output_args, *map(str, args)],
             capture_output=True,
             text=True,
-            cwd=self.root,
+            cwd=self.script_dir,
             env=self.env,
         )
         self.assertEqual(result.returncode, expect, f"{result.stdout}\n{result.stderr}")

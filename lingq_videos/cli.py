@@ -1,0 +1,181 @@
+"""The command line."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from .errors import WorkflowError
+from .runs import process_playlist, process_url_batch, process_url_list
+from .settings import (
+    CONFIG_FILENAME,
+    DEFAULT_MACWHISPER,
+    DEFAULT_OUTPUT_DIR,
+    LANGUAGES,
+    LAYOUTS,
+    MACWHISPER_MODES,
+    Options,
+    load_settings,
+)
+from .tools import ensure_tools
+
+
+# The folder holding config.ini and youtube_urls.txt.
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Define the command-line options."""
+    parser = argparse.ArgumentParser(
+        prog="run_lingq_videos.sh",
+        description="YouTube → MP3 + timed SRT for LingQ (audio only, no video download)",
+    )
+    parser.add_argument(
+        "urls",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="Optional URL list (default: youtube_urls.txt beside this script)",
+    )
+    parser.add_argument(
+        "--playlist",
+        "--pl",
+        metavar="YOUTUBE_PLAYLIST_URL",
+        help="Process an entire playlist",
+    )
+    parser.add_argument(
+        "--language",
+        "-l",
+        default="ko",
+        choices=LANGUAGES,
+        help="Transcript language (default: ko; Spanish: es)",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help=f"Destination (default: {CONFIG_FILENAME} setting, else {DEFAULT_OUTPUT_DIR})",
+    )
+    parser.add_argument(
+        "--layout",
+        choices=LAYOUTS,
+        help="bulk: one folder of MP3/SRT pairs; episode: a folder per video "
+        f"(default: {CONFIG_FILENAME} setting, else bulk for playlists and episode for URL lists)",
+    )
+    parser.add_argument(
+        "--batch-name",
+        help="Name for the folder of a URL-list run with the bulk layout "
+        "(default: the first video's title)",
+    )
+    parser.add_argument(
+        "-n",
+        "--limit",
+        type=int,
+        metavar="COUNT",
+        help="Process at most COUNT videos this run, skipping any that an earlier run "
+        "already processed, so the next run continues where this one stopped. "
+        f"0 means no limit (default: {CONFIG_FILENAME} setting, else no limit)",
+    )
+    parser.add_argument(
+        "--retry",
+        action="store_true",
+        help="With --limit, don't skip videos that failed or only partly worked earlier",
+    )
+    parser.add_argument("--model", help="Override the MacWhisper model ID for this run")
+    parser.add_argument(
+        "--macwhisper",
+        choices=MACWHISPER_MODES,
+        help=f"When to transcribe (default: {CONFIG_FILENAME} setting, else {DEFAULT_MACWHISPER})",
+    )
+    auth = parser.add_mutually_exclusive_group()
+    auth.add_argument(
+        "-b",
+        "--browser",
+        "--cookies-from-browser",
+        dest="browser",
+        choices=("chrome", "firefox", "safari", "brave", "edge"),
+        default="chrome",
+        help="Use cookies from this browser (default: chrome; no flag needed)",
+    )
+    auth.add_argument(
+        "--no-browser-cookies",
+        action="store_true",
+        help="Do not pass browser cookies (for public videos that work without login)",
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="Re-run MacWhisper even if a saved transcript exists"
+    )
+    return parser
+
+
+def read_url_file(path: Path) -> list[str]:
+    """Return the unique video URLs in a file, ignoring blank lines and # comments."""
+    if not path.is_file():
+        raise WorkflowError(f"URLs file not found: {path}")
+    urls: list[str] = []
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if not line.startswith(("https://", "http://")):
+            raise WorkflowError(f"Expected a video URL, got: {line[:100]}")
+        if line not in urls:
+            urls.append(line)
+    if not urls:
+        raise WorkflowError("The URLs file has no video links")
+    return urls
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the command line: a single playlist or a file of video URLs."""
+    args = build_parser().parse_args(argv)
+    try:
+        ensure_tools()
+        if args.playlist and args.urls is not None:
+            raise WorkflowError("Use either a URL-list file or --playlist/--pl, not both")
+        settings = load_settings(PROJECT_DIR / CONFIG_FILENAME)
+        layout = args.layout or (
+            settings.playlist_layout if args.playlist else settings.urls_layout
+        )
+        limit = (
+            args.limit
+            if args.limit is not None
+            else (settings.playlist_limit if args.playlist else settings.urls_limit)
+        )
+        limit = limit if limit and limit > 0 else None  # below 1 means no limit
+        if args.batch_name and (args.playlist or layout != "bulk"):
+            raise WorkflowError("--batch-name only applies to a URL list with the bulk layout")
+        # Read the inputs before creating anything, so a bad file fails cleanly.
+        urls = [] if args.playlist else read_url_file(args.urls or PROJECT_DIR / "youtube_urls.txt")
+        options = Options(
+            language=args.language,
+            cookies=[] if args.no_browser_cookies else ["--cookies-from-browser", args.browser],
+            force=args.force,
+            model=args.model
+            or settings.models.get(args.language)
+            or settings.models.get("default"),
+            macwhisper=args.macwhisper or settings.macwhisper,
+            priority=settings.priority,
+            transcript_format=settings.transcript_format,
+            layout=layout,
+            limit=limit,
+            retry=args.retry,
+        )
+        base_dir = (args.output_dir or settings.output_dir).expanduser().resolve()
+        base_dir.mkdir(parents=True, exist_ok=True)
+        if args.playlist:
+            return process_playlist(args.playlist, base_dir, options)
+        auth = "disabled" if args.no_browser_cookies else f"browser: {args.browser}"
+        print(
+            f"Found {len(urls)} URLs | language={args.language} | "
+            f"folder={base_dir} | cookies={auth}"
+        )
+        if layout == "bulk":
+            return process_url_batch(urls, base_dir, options, args.batch_name)
+        return process_url_list(urls, base_dir, options)
+    except WorkflowError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\nStopped. Run the same command again to continue.", file=sys.stderr)
+        return 130  # the usual exit status for Ctrl+C

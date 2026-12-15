@@ -13,7 +13,18 @@ from unittest.mock import patch
 
 import helpers
 
-import lingq_videos as lingq
+from lingq_videos import (
+    quality,
+    cli,
+    errors,
+    files,
+    grouping,
+    macwhisper,
+    runs,
+    subtitles,
+    tools,
+    youtube,
+)
 
 
 class TempDirTestCase(unittest.TestCase):
@@ -37,7 +48,7 @@ class UrlFileTests(TempDirTestCase):
         )
 
         self.assertEqual(
-            lingq.read_url_file(path), ["https://youtube.com/watch?v=a", "https://youtu.be/b"]
+            cli.read_url_file(path), ["https://youtube.com/watch?v=a", "https://youtu.be/b"]
         )
 
     def test_bad_files_are_reported(self):
@@ -47,8 +58,8 @@ class UrlFileTests(TempDirTestCase):
             self.write("empty.txt", "# nothing here\n\n"),
         ]
         for path in paths:
-            with self.subTest(path=path.name), self.assertRaises(lingq.WorkflowError):
-                lingq.read_url_file(path)
+            with self.subTest(path=path.name), self.assertRaises(errors.WorkflowError):
+                cli.read_url_file(path)
 
     def test_video_id_is_found_in_common_link_styles(self):
         links = {
@@ -59,21 +70,21 @@ class UrlFileTests(TempDirTestCase):
         }
         for link, expected in links.items():
             with self.subTest(link=link):
-                self.assertEqual(lingq.video_id_from_url(link), expected)
+                self.assertEqual(youtube.video_id_from_url(link), expected)
 
 
 class MetadataTests(unittest.TestCase):
     def fetch(self, function, payload, *args):
-        with patch.object(lingq, "run", return_value=payload):
+        with patch.object(tools, "run", return_value=payload):
             return function(*args)
 
     def test_video_details_must_be_valid_for_one_video(self):
         bad = ["not json", json.dumps({"_type": "playlist", "id": "x"}), json.dumps({"title": "t"})]
         for payload in bad:
-            with self.subTest(payload=payload), self.assertRaises(lingq.WorkflowError):
-                self.fetch(lingq.get_info, payload, "https://youtu.be/x", [])
+            with self.subTest(payload=payload), self.assertRaises(errors.WorkflowError):
+                self.fetch(youtube.get_info, payload, "https://youtu.be/x", [])
 
-        info = self.fetch(lingq.get_info, json.dumps({"id": "x"}), "https://youtu.be/x", [])
+        info = self.fetch(youtube.get_info, json.dumps({"id": "x"}), "https://youtu.be/x", [])
         self.assertEqual(info["id"], "x")
 
     def test_playlist_entries_are_cleaned_and_deduplicated(self):
@@ -91,7 +102,7 @@ class MetadataTests(unittest.TestCase):
             }
         )
 
-        _, entries = self.fetch(lingq.get_playlist_info, payload, "https://youtube.com/pl", [])
+        _, entries = self.fetch(youtube.get_playlist_info, payload, "https://youtube.com/pl", [])
 
         self.assertEqual(
             entries,
@@ -108,8 +119,8 @@ class MetadataTests(unittest.TestCase):
             json.dumps({"_type": "playlist", "entries": [None]}),
         ]
         for payload in bad:
-            with self.subTest(payload=payload), self.assertRaises(lingq.WorkflowError):
-                self.fetch(lingq.get_playlist_info, payload, "https://youtube.com/pl", [])
+            with self.subTest(payload=payload), self.assertRaises(errors.WorkflowError):
+                self.fetch(youtube.get_playlist_info, payload, "https://youtube.com/pl", [])
 
     def test_caption_track_fallbacks(self):
         vtt = [{"ext": "vtt"}]
@@ -124,67 +135,69 @@ class MetadataTests(unittest.TestCase):
         ]
         for info, language, expected in cases:
             with self.subTest(info=info):
-                self.assertEqual(lingq.select_subtitle(info, language, "manual"), expected)
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.select_subtitle({}, "ko", "other")
+                self.assertEqual(youtube.select_subtitle(info, language, "manual"), expected)
+        with self.assertRaises(errors.WorkflowError):
+            youtube.select_subtitle({}, "ko", "other")
 
 
 class SavedStateTests(TempDirTestCase):
     def test_saved_json_must_be_readable_and_an_object(self):
-        self.assertEqual(lingq.read_saved_json(self.dir / "none.json"), {})
+        self.assertEqual(files.read_saved_json(self.dir / "none.json"), {})
         for name, content in (("bad.json", "{oops"), ("list.json", "[1]")):
-            with self.subTest(name=name), self.assertRaises(lingq.WorkflowError):
-                lingq.read_saved_json(self.write(name, content))
+            with self.subTest(name=name), self.assertRaises(errors.WorkflowError):
+                files.read_saved_json(self.write(name, content))
 
     def test_filename_index_ignores_invalid_entries_and_rejects_corruption(self):
         path = self.write(
             "names.json", json.dumps({"ok1": "Fine", "bad id": "x", "ok2": 5, "ok3": "a/b"})
         )
 
-        self.assertEqual(lingq.load_episode_names(path), {"ok1": "Fine"})
-        self.assertEqual(lingq.load_episode_names(self.dir / "none.json"), {})
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.load_episode_names(self.write("corrupt.json", "[]"))
+        self.assertEqual(runs.load_episode_names(path), {"ok1": "Fine"})
+        self.assertEqual(runs.load_episode_names(self.dir / "none.json"), {})
+        with self.assertRaises(errors.WorkflowError):
+            runs.load_episode_names(self.write("corrupt.json", "[]"))
 
     def test_filename_that_cannot_be_made_unique_is_reported(self):
         names = {"x": "Title", "y": "Title [abc]"}
 
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.choose_episode_stem("abc", "Title", names)
+        with self.assertRaises(errors.WorkflowError):
+            runs.choose_episode_stem("abc", "Title", names)
 
     def test_language_and_old_layout_checks(self):
-        lingq.check_language({}, "ko", self.dir)
-        lingq.check_language({"language": "ko"}, "ko", self.dir)
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.check_language({"language": "ko"}, "es", self.dir)
+        runs.check_language({}, "ko", self.dir)
+        runs.check_language({"language": "ko"}, "ko", self.dir)
+        with self.assertRaises(errors.WorkflowError):
+            runs.check_language({"language": "ko"}, "es", self.dir)
 
         (self.dir / "Reports").mkdir()
-        lingq.check_layout(self.dir, ("MP3",))
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.check_layout(self.dir, ("Reports",))
+        runs.check_layout(self.dir, ("MP3",))
+        with self.assertRaises(errors.WorkflowError):
+            runs.check_layout(self.dir, ("Reports",))
 
     def test_already_processed_depends_on_status_language_and_retry(self):
         failed = {"status": "failed", "language": "ko"}
 
-        self.assertTrue(lingq.already_processed({"status": "complete", "language": "ko"}, "ko"))
-        self.assertTrue(lingq.already_processed(failed, "ko"))
-        self.assertFalse(lingq.already_processed(failed, "ko", retry=True))
-        self.assertFalse(lingq.already_processed(failed, "es"))
-        self.assertFalse(lingq.already_processed({"status": "processing", "language": "ko"}, "ko"))
-        self.assertFalse(lingq.already_processed({}, "ko"))
+        self.assertTrue(runs.already_processed({"status": "complete", "language": "ko"}, "ko"))
+        self.assertTrue(runs.already_processed(failed, "ko"))
+        self.assertFalse(runs.already_processed(failed, "ko", retry=True))
+        self.assertFalse(runs.already_processed(failed, "es"))
+        self.assertFalse(runs.already_processed({"status": "processing", "language": "ko"}, "ko"))
+        self.assertFalse(runs.already_processed({}, "ko"))
 
 
 class TranscriptErrorTests(unittest.TestCase):
     def test_srt_problems(self):
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.parse_srt("1\nno timing here\n")
+        with self.assertRaises(errors.WorkflowError):
+            subtitles.parse_srt("1\nno timing here\n")
         # A cue that is only a sound marker disappears, leaving the others.
         source = (
             "1\n00:00:01,000 --> 00:00:02,000\n[music]\n\n2\n00:00:03,000 --> 00:00:04,000\nHola\n"
         )
-        self.assertEqual(lingq.parse_srt(source), [{"start": 3000, "end": 4000, "text": "Hola"}])
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.parse_srt("1\n00:00:01,000 --> 00:00:02,000\n[music]\n")  # nothing spoken
+        self.assertEqual(
+            subtitles.parse_srt(source), [{"start": 3000, "end": 4000, "text": "Hola"}]
+        )
+        with self.assertRaises(errors.WorkflowError):
+            subtitles.parse_srt("1\n00:00:01,000 --> 00:00:02,000\n[music]\n")  # nothing spoken
 
     def test_macwhisper_json_problems(self):
         bad = [
@@ -195,18 +208,18 @@ class TranscriptErrorTests(unittest.TestCase):
             {"segments": [{"start": 1, "text": "x"}]},
         ]
         for data in bad:
-            with self.subTest(data=data), self.assertRaises(lingq.WorkflowError):
-                lingq.parse_macwhisper_json(data)
+            with self.subTest(data=data), self.assertRaises(errors.WorkflowError):
+                subtitles.parse_macwhisper_json(data)
 
     def test_grouping_and_audit_refuse_inconsistent_input(self):
         cues = [{"start": 0, "end": 1000, "text": "Hola"}]
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.group_macwhisper_cues(cues, "fr")
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.validate_cues([])
-        other = lingq.render_srt([{"start": 0, "end": 1000, "text": "Adios"}])
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.audit(cues, other)
+        with self.assertRaises(errors.WorkflowError):
+            grouping.group_macwhisper_cues(cues, "fr")
+        with self.assertRaises(errors.WorkflowError):
+            subtitles.validate_cues([])
+        other = subtitles.render_srt([{"start": 0, "end": 1000, "text": "Adios"}])
+        with self.assertRaises(errors.WorkflowError):
+            quality.audit(cues, other)
 
     def test_overlong_cues_are_counted(self):
         cues = [
@@ -215,43 +228,43 @@ class TranscriptErrorTests(unittest.TestCase):
             {"start": 0, "end": 1000, "text": "x" * 200},
         ]
 
-        self.assertEqual(lingq.count_overlong_cues(cues, "es"), 2)
+        self.assertEqual(grouping.count_overlong_cues(cues, "es"), 2)
 
 
 class ToolTests(TempDirTestCase):
     def test_missing_tools_are_named(self):
         with (
-            patch.object(lingq.shutil, "which", return_value=None),
-            self.assertRaises(lingq.WorkflowError) as caught,
+            patch("shutil.which", return_value=None),
+            self.assertRaises(errors.WorkflowError) as caught,
         ):
-            lingq.ensure_tools()
+            tools.ensure_tools()
 
         for tool in ("yt-dlp", "ffmpeg", "ffprobe"):
             self.assertIn(tool, str(caught.exception))
 
     def test_failing_and_missing_commands_are_reported(self):
-        with self.assertRaisesRegex(lingq.WorkflowError, "Command failed .3"):
-            lingq.run([sys.executable, "-c", "import sys; sys.exit(3)"])
+        with self.assertRaisesRegex(errors.WorkflowError, "Command failed .3"):
+            tools.run([sys.executable, "-c", "import sys; sys.exit(3)"])
         script = "import sys; sys.stderr.write('boom'); sys.exit(2)"
-        with self.assertRaisesRegex(lingq.WorkflowError, "boom"):
-            lingq.run([sys.executable, "-c", script], capture=True)
-        with self.assertRaisesRegex(lingq.WorkflowError, "Missing command"):
-            lingq.run(["no-such-command-xyz"])
+        with self.assertRaisesRegex(errors.WorkflowError, "boom"):
+            tools.run([sys.executable, "-c", script], capture=True)
+        with self.assertRaisesRegex(errors.WorkflowError, "Missing command"):
+            tools.run(["no-such-command-xyz"])
 
     def test_unreadable_audio_length_is_not_fatal(self):
-        with patch.object(lingq, "run", side_effect=lingq.WorkflowError("no ffprobe")):
-            self.assertIsNone(lingq.audio_duration_ms(self.dir / "a.mp3"))
-        with patch.object(lingq, "run", return_value="N/A"):
-            self.assertIsNone(lingq.audio_duration_ms(self.dir / "a.mp3"))
+        with patch.object(tools, "run", side_effect=errors.WorkflowError("no ffprobe")):
+            self.assertIsNone(tools.audio_duration_ms(self.dir / "a.mp3"))
+        with patch.object(tools, "run", return_value="N/A"):
+            self.assertIsNone(tools.audio_duration_ms(self.dir / "a.mp3"))
 
     def test_downloads_that_produce_nothing_are_reported(self):
-        with patch.object(lingq, "run", return_value=""):
-            with self.assertRaisesRegex(lingq.WorkflowError, "without audio.mp3"):
-                lingq.download_mp3("https://youtu.be/x", self.dir, [], "x.mp3")
-            with self.assertRaisesRegex(lingq.WorkflowError, "no usable .srt"):
-                lingq.download_youtube_subtitles("u", "es", self.dir, [], "manual", "x.srt")
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.download_youtube_subtitles("u", "es", self.dir, [], "other", "x.srt")
+        with patch.object(tools, "run", return_value=""):
+            with self.assertRaisesRegex(errors.WorkflowError, "without audio.mp3"):
+                youtube.download_mp3("https://youtu.be/x", self.dir, [], "x.mp3")
+            with self.assertRaisesRegex(errors.WorkflowError, "no usable .srt"):
+                youtube.download_youtube_subtitles("u", "es", self.dir, [], "manual", "x.srt")
+        with self.assertRaises(errors.WorkflowError):
+            youtube.download_youtube_subtitles("u", "es", self.dir, [], "other", "x.srt")
 
     def transcribe_with(self, output_name, returncode=0, messages="", content=None, stem="clip"):
         """Run transcribe() with a fake mw that writes `content` and returns the given result."""
@@ -262,38 +275,38 @@ class ToolTests(TempDirTestCase):
             return returncode, messages
 
         with (
-            patch.object(lingq.shutil, "which", return_value="/bin/mw"),
-            patch.object(lingq, "run_mw", fake_run_mw),
+            patch("shutil.which", return_value="/bin/mw"),
+            patch.object(macwhisper, "run_mw", fake_run_mw),
         ):
-            lingq.transcribe(self.dir / f"{stem}.mp3", self.dir / output_name, None, "es")
+            macwhisper.transcribe(self.dir / f"{stem}.mp3", self.dir / output_name, None, "es")
 
     def test_macwhisper_failures_are_reported(self):
         with (
-            patch.object(lingq.shutil, "which", return_value=None),
-            self.assertRaisesRegex(lingq.WorkflowError, "required"),
+            patch("shutil.which", return_value=None),
+            self.assertRaisesRegex(errors.WorkflowError, "required"),
         ):
-            lingq.transcribe(self.dir / "a.mp3", self.dir / "a.srt", None, "es")
-        with self.assertRaisesRegex(lingq.WorkflowError, "no transcript"):
+            macwhisper.transcribe(self.dir / "a.mp3", self.dir / "a.srt", None, "es")
+        with self.assertRaisesRegex(errors.WorkflowError, "no transcript"):
             self.transcribe_with("out.srt")
-        with self.assertRaisesRegex(lingq.WorkflowError, "invalid JSON"):
+        with self.assertRaisesRegex(errors.WorkflowError, "invalid JSON"):
             self.transcribe_with("out.json", content="not json")
-        with self.assertRaisesRegex(lingq.WorkflowError, "format = srt"):
+        with self.assertRaisesRegex(errors.WorkflowError, "format = srt"):
             self.transcribe_with("out.json", returncode=1, messages="crashed")
 
     def test_pro_errors_are_recognized_but_not_confused_with_titles(self):
-        with self.assertRaises(lingq.ProRequiredError) as caught:
+        with self.assertRaises(errors.ProRequiredError) as caught:
             self.transcribe_with("out.srt", returncode=1, messages="This model requires Pro")
         self.assertIn("free model", str(caught.exception))
 
         # The episode's title is printed by mw and may contain the word "Pro".
-        with self.assertRaises(lingq.WorkflowError) as caught:
+        with self.assertRaises(errors.WorkflowError) as caught:
             self.transcribe_with(
                 "out.json",
                 returncode=1,
                 messages="Transcribing My Pro Tips.mp3",
                 stem="My Pro Tips",
             )
-        self.assertNotIsInstance(caught.exception, lingq.ProRequiredError)
+        self.assertNotIsInstance(caught.exception, errors.ProRequiredError)
 
     def test_a_good_transcript_is_saved_and_leaves_no_partial_file(self):
         srt = "1\n00:00:00,000 --> 00:00:01,000\nHola\n"
@@ -306,8 +319,8 @@ class ToolTests(TempDirTestCase):
     def test_unreadable_saved_transcript_json_is_reported(self):
         path = self.write("macwhisper.json", "{not json")
 
-        with self.assertRaises(lingq.WorkflowError):
-            lingq.read_transcript(path)
+        with self.assertRaises(errors.WorkflowError):
+            macwhisper.read_transcript(path)
 
 
 class CommandLineErrorTests(helpers.FakeToolsTestCase):
@@ -334,13 +347,8 @@ class CommandLineErrorTests(helpers.FakeToolsTestCase):
     def test_ctrl_c_stops_with_a_message_instead_of_a_traceback(self):
         self.env["FAKE_HANG"] = "1"
         process = subprocess.Popen(
-            [
-                sys.executable,
-                str(self.script),
-                str(self.write_urls("both")),
-                "--output-dir",
-                str(self.out),
-            ],
+            [*self.command, str(self.write_urls("both")), "--output-dir", str(self.out)],
+            cwd=self.script_dir,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,

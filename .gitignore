@@ -31,7 +31,6 @@ cookies-*.txt
 *_cookies.txt
 
 # Generated output (default output lives outside the repository)
-/Lingq_Videos/
 /output/
 /outputs/
 **/LingQ_Bulk_Import/

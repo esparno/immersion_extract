@@ -132,7 +132,7 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 
 | Option | Description | Default |
 | --- | --- | --- |
-| `urls` (positional) | Path to a file of individual video URLs | `youtube_urls.txt` beside the Python script |
+| `urls` (positional) | Path to a file of individual video URLs | `youtube_urls.txt` in the project folder |
 | `--playlist URL`, `--pl URL` | Process a YouTube playlist instead of a URL list | None |
 | `--language {ko,es}`, `-l {ko,es}` | Transcript language | `ko` |
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
@@ -318,6 +318,25 @@ Not every video has captions in the requested language. Missing tracks are norma
 Episodes are processed one at a time. If errors repeat, fix the issue, test one video and rerun the same playlist; existing successful artifacts can be reused.
 
 ## Development and tests
+
+The code is in the `lingq_videos/` package, one module per job:
+
+| Module | What it does |
+| --- | --- |
+| `cli.py` | The command line |
+| `settings.py` | `config.ini` and the choices for one run |
+| `runs.py` | A whole run: a playlist, a batch of URLs, or a list of videos |
+| `episode.py` | One episode: its audio, transcripts and chosen SRT |
+| `youtube.py`, `tools.py` | Talking to YouTube and the external programs |
+| `macwhisper.py` | Running MacWhisper and reading its output |
+| `subtitles.py`, `grouping.py`, `quality.py` | Reading, joining and checking subtitles |
+| `files.py`, `errors.py` | Small shared helpers |
+
+Format and check the code with [ruff](https://docs.astral.sh/ruff/) (its settings are in `pyproject.toml`):
+
+```bash
+ruff format . && ruff check .
+```
 
 Run the test suite from the project directory:
 

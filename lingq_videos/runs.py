@@ -1,0 +1,402 @@
+"""Processing a whole run: one playlist, one batch of URLs, or a list of videos."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import youtube
+from .episode import process_episode
+from .errors import ProRequiredError, WorkflowError
+from .files import read_saved_json, save_text_atomic, slug, utc_now, write_json
+from .settings import Options
+
+
+BULK_FOLDER = "LingQ_Bulk_Import"
+EXTRAS_FOLDER = "Extras"
+
+
+def check_language(saved: dict[str, Any], language: str, folder: Path) -> None:
+    """Stop before mixing two languages in one folder."""
+    previous = saved.get("language")
+    if previous and previous != language:
+        raise WorkflowError(
+            f"{folder} already contains {previous} transcripts; "
+            f"choose a different --output-dir for {language}"
+        )
+
+
+def check_layout(folder: Path, old_names: tuple[str, ...]) -> None:
+    """Refuse to touch a folder made by the previous layout."""
+    if any((folder / name).exists() for name in old_names):
+        raise WorkflowError(
+            f"{folder} uses the old layout, so nothing was changed. "
+            "Use a different --output-dir to download it again."
+        )
+
+
+def already_processed(report: dict[str, Any], language: str, retry: bool = False) -> bool:
+    """True if an earlier run finished this episode.
+
+    Failed and partly successful episodes count too, unless retry is set.
+    """
+    finished = ("complete",) if retry else ("complete", "partial", "failed")
+    return report.get("status") in finished and report.get("language") == language
+
+
+def already_processed_url(url: str, base_dir: Path, language: str, retry: bool) -> bool:
+    """True if this video's folder holds a finished report from an earlier run."""
+    video_id = youtube.video_id_from_url(url)
+    if not video_id:
+        return False
+    for folder in base_dir.glob(f"*__{slug(video_id)}"):
+        report = read_saved_json(folder / EXTRAS_FOLDER / "report.json")
+        if already_processed(report, language, retry):
+            return True
+    return False
+
+
+def saved_episode_report(
+    folder: Path, layout: str, names: dict[str, str], episode: dict[str, str]
+) -> dict[str, Any]:
+    """Find an episode's report from an earlier run, or return nothing."""
+    video_id = episode.get("id") or youtube.video_id_from_url(episode["url"])
+    stem = names.get(video_id or "")
+    if not stem:
+        return {}
+    path = (
+        folder / EXTRAS_FOLDER / stem / "report.json"
+        if layout == "bulk"
+        else folder / stem / EXTRAS_FOLDER / "report.json"
+    )
+    return read_saved_json(path)
+
+
+def load_episode_names(path: Path) -> dict[str, str]:
+    """Load the saved video ID to filename index for a playlist."""
+    if not path.is_file():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict):
+            raise ValueError("expected an object")
+        names = {}
+        for video_id, stem in value.items():
+            if (
+                isinstance(video_id, str)
+                and re.fullmatch(r"[A-Za-z0-9_-]+", video_id)
+                and isinstance(stem, str)
+                and slug(stem) == stem
+            ):
+                names[video_id] = stem
+        return names
+    except (ValueError, OSError) as exc:
+        raise WorkflowError(f"Cannot read existing filename index {path}: {exc}") from exc
+
+
+def choose_episode_stem(video_id: str, title: str, names: dict[str, str]) -> str:
+    """Pick a unique filename for an episode and keep it on later runs."""
+    if video_id in names:
+        return names[video_id]
+    desired = slug(title)
+    taken = {name.casefold() for name in names.values()}
+    if desired.casefold() in taken:
+        suffix = f" [{video_id}]"
+        desired = slug(title)[: max(1, 88 - len(suffix))].rstrip(" .") + suffix
+    if desired.casefold() in taken:
+        raise WorkflowError(f"Filename conflict for video ID {video_id}")
+    names[video_id] = desired
+    return desired
+
+
+def write_episode_list(folder: Path, entries: list[dict[str, str]]) -> None:
+    """Write every episode's title and link, in playlist order."""
+    blocks = [f"Title: {episode['title']}\nURL: {episode['url']}" for episode in entries]
+    save_text_atomic(folder / "episodes.txt", "\n\n".join(blocks) + "\n")
+
+
+@dataclass
+class Tally:
+    """Running counts for a run, used for the summary at the end."""
+
+    processed: int = 0
+    skipped: int = 0
+    successes: int = 0
+    pairs: int = 0
+    failures: list[dict[str, Any]] = field(default_factory=list)
+    used_auto: list[str] = field(default_factory=list)
+
+    def record(self, episode: dict[str, str], result: dict[str, Any]) -> None:
+        """Count one finished episode."""
+        if result["status"] == "complete":
+            self.successes += 1
+        else:
+            self.failures.append(
+                {
+                    "id": episode.get("id"),
+                    "title": episode["title"],
+                    "status": result["status"],
+                    "errors": result.get("errors", []),
+                }
+            )
+        if result.get("import_source"):
+            self.pairs += 1
+        if result.get("import_source") == "auto":
+            self.used_auto.append(episode["title"])
+
+
+def _check_limit(
+    episode: dict[str, str],
+    label: str,
+    folder: Path,
+    names: dict[str, str],
+    options: Options,
+    tally: Tally,
+) -> str:
+    """With --limit, decide whether to "skip" this episode, "stop" the run, or "run" it."""
+    saved = saved_episode_report(folder, options.layout, names, episode)
+    if not options.force and already_processed(saved, options.language, options.retry):
+        tally.skipped += 1
+        episode["title"] = str(saved.get("title") or episode["title"])
+        episode["url"] = str(saved.get("url") or episode["url"])
+        print(f"{label} Skipping, already processed: {episode['title']}")
+        return "skip"
+    if tally.processed >= options.limit:
+        print(f"Reached --limit {options.limit}; run again to continue.")
+        return "stop"
+    return "run"
+
+
+def _process_one(
+    episode: dict[str, str],
+    folder: Path,
+    names: dict[str, str],
+    names_file: Path,
+    known_info: dict[str, dict[str, Any]],
+    options: Options,
+) -> dict[str, Any]:
+    """Process one episode of a collection, turning an unexpected error into a failed result."""
+    try:
+        info = known_info.get(episode["url"]) or youtube.get_info(episode["url"], options.cookies)
+        episode.setdefault("id", str(info["id"]))
+        # Favor the exact full video title over possible flat-list placeholders.
+        episode["title"] = " ".join(str(info.get("title") or episode["title"]).split())
+        episode["url"] = str(info.get("webpage_url") or episode["url"])
+        stem = choose_episode_stem(episode["id"], episode["title"], names)
+        write_json(names_file, names)  # persist after every completed title lookup
+        if options.layout == "bulk":
+            deliver_dir = folder / BULK_FOLDER
+            extras_dir = info_dir = folder / EXTRAS_FOLDER / stem
+        else:
+            deliver_dir = info_dir = folder / stem
+            extras_dir = deliver_dir / EXTRAS_FOLDER
+        info_dir.mkdir(parents=True, exist_ok=True)
+        save_text_atomic(
+            info_dir / "info.txt", f"Title: {episode['title']}\nURL: {episode['url']}\n"
+        )
+        return process_episode(
+            episode["url"],
+            info,
+            stem,
+            deliver_dir,
+            extras_dir,
+            options,
+            pairs_only=options.layout == "bulk",
+        )
+    except ProRequiredError:
+        raise
+    except Exception as exc:
+        print(f"    FAILED: {exc}", file=sys.stderr)
+        return {"status": "failed", "errors": [str(exc)]}
+
+
+def _finish(
+    folder: Path,
+    title: str,
+    total: int,
+    options: Options,
+    report_extra: dict[str, Any],
+    tally: Tally,
+) -> None:
+    """Write the run's report and print the summary."""
+    write_json(
+        folder / "report.json",
+        {
+            "title": title,
+            **report_extra,
+            "language": options.language,
+            "total": total,
+            "processed": tally.processed,
+            "skipped_already_processed": tally.skipped,
+            "complete": tally.successes,
+            "partial_or_failed": len(tally.failures),
+            "failures": tally.failures,
+            "used_automatic_captions": tally.used_auto,
+            "updated_utc": utc_now(),
+        },
+    )
+    where = folder / BULK_FOLDER if options.layout == "bulk" else folder
+    skipped = f"; {tally.skipped} skipped (already processed)" if tally.skipped else ""
+    print(
+        f"\nFinished: {tally.successes} fully complete; "
+        f"{len(tally.failures)} partial/failed{skipped}."
+        f"\nMP3/SRT pairs ready to import: {tally.pairs}, in {where}"
+    )
+    if tally.used_auto:
+        print(f"Episodes using automatic captions (see report.json): {len(tally.used_auto)}")
+    for failure in tally.failures:
+        print(f"  {failure['title']}: {'; '.join(failure['errors'])}", file=sys.stderr)
+
+
+def process_collection(
+    folder: Path,
+    title: str,
+    episodes: list[dict[str, str]],
+    options: Options,
+    report_extra: dict[str, Any],
+    known_info: dict[str, dict[str, Any]] | None = None,
+) -> int:
+    """Process a group of videos into one folder (a playlist, or a batch of URLs).
+
+    Returns the exit status: 0 if all episodes completed, otherwise 1.
+    """
+    extras = folder / EXTRAS_FOLDER
+    state_file = extras / "folder.json"
+    check_language(read_saved_json(state_file), options.language, folder)
+    extras.mkdir(parents=True, exist_ok=True)
+    if options.layout == "bulk":
+        (folder / BULK_FOLDER).mkdir(exist_ok=True)
+    # Written before processing, so an interrupted run still records its language.
+    write_json(state_file, {"language": options.language})
+    names_file = extras / "filenames.json"
+    names = load_episode_names(names_file)
+    write_episode_list(folder, episodes)
+    print(f"{title} | {len(episodes)} videos | {folder}", flush=True)
+    tally = Tally()
+    for index, episode in enumerate(episodes, 1):
+        label = f"[{index}/{len(episodes)}]"
+        if options.limit:
+            action = _check_limit(episode, label, folder, names, options, tally)
+            if action == "skip":
+                continue
+            if action == "stop":
+                break
+        tally.processed += 1
+        print(f"{label} {episode['title']}", flush=True)
+        result = _process_one(episode, folder, names, names_file, known_info or {}, options)
+        tally.record(episode, result)
+        # Keep the title and link list up to date even if a later episode fails.
+        write_episode_list(folder, episodes)
+    write_episode_list(folder, episodes)
+    _finish(folder, title, len(episodes), options, report_extra, tally)
+    return 1 if tally.failures else 0
+
+
+def process_video(url: str, base_dir: Path, options: Options) -> dict[str, Any]:
+    """Process one video into its own folder (URL-list mode)."""
+    print(f"\nChecking: {url}", flush=True)
+    info = youtube.get_info(url, options.cookies)
+    video_id = slug(str(info["id"]))
+    title = " ".join(str(info.get("title") or "Untitled Video").split())
+    # The ID suffix finds the same folder again even if the video is renamed.
+    existing = sorted(f for f in base_dir.glob(f"*__{video_id}") if f.is_dir())
+    folder = existing[0] if existing else base_dir / f"{slug(title)}__{video_id}"
+    check_layout(folder, ("audio.mp3", "youtube_url.txt", "ko", "es"))
+    saved = read_saved_json(folder / EXTRAS_FOLDER / "report.json")
+    check_language(saved, options.language, folder)
+    stem = slug(str(saved.get("filename_stem") or title))
+    folder.mkdir(parents=True, exist_ok=True)
+    video_url = str(info.get("webpage_url") or url)
+    save_text_atomic(folder / "info.txt", f"Title: {title}\nURL: {video_url}\n")
+    return process_episode(
+        video_url, info, stem, folder, folder / EXTRAS_FOLDER, options, pairs_only=False
+    )
+
+
+def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int:
+    """Process every video in a playlist into a folder named after it."""
+    info, episodes = youtube.get_playlist_info(playlist_url, options.cookies)
+    playlist_id = slug(str(info.get("id") or "playlist"))
+    title = " ".join(str(info.get("title") or "YouTube Playlist").split())
+    # Reuse an existing playlist folder by ID even if YouTube renamed the playlist.
+    # The ID suffix prevents collisions between identically named playlists.
+    existing = sorted(p for p in base_dir.glob(f"*__{playlist_id}") if p.is_dir())
+    folder = existing[0] if existing else base_dir / f"{slug(title)}__{playlist_id}"
+    check_layout(folder, ("Reports", "MP3"))
+    extra = {"playlist_id": playlist_id, "playlist_url": playlist_url}
+    return process_collection(folder, title, episodes, options, extra)
+
+
+def process_url_batch(
+    urls: list[str], base_dir: Path, options: Options, batch_name: str | None
+) -> int:
+    """Process a list of URLs into one folder, like a playlist.
+
+    The folder is named by batch_name, or after the first video.
+    """
+    known_info = {}
+    if batch_name:
+        name = slug(batch_name)
+    else:
+        print(f"\nChecking: {urls[0]}", flush=True)
+        try:
+            known_info[urls[0]] = youtube.get_info(urls[0], options.cookies)
+        except WorkflowError as exc:
+            raise WorkflowError(
+                f"Cannot name the folder after the first video ({exc}); use --batch-name"
+            ) from exc
+        name = slug(str(known_info[urls[0]].get("title") or "Untitled Video"))
+    episodes = []
+    for url in urls:
+        episode = {"url": url, "title": url}
+        if video_id := youtube.video_id_from_url(url):
+            episode["id"] = video_id
+        episodes.append(episode)
+    return process_collection(base_dir / name, name, episodes, options, {}, known_info)
+
+
+def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
+    """Process each video into its own folder, continuing past failures.
+
+    Returns the exit status.
+    """
+    successes = 0
+    skipped = 0
+    processed = 0
+    failures = []
+    for i, url in enumerate(urls, 1):
+        if options.limit:
+            if not options.force and already_processed_url(
+                url, base_dir, options.language, options.retry
+            ):
+                skipped += 1
+                print(f"[{i}/{len(urls)}] Skipping, already processed: {url}")
+                continue
+            if processed >= options.limit:
+                print(f"Reached --limit {options.limit}; run again to continue.")
+                break
+        processed += 1
+        print(f"[{i}/{len(urls)}]", flush=True)
+        try:
+            result = process_video(url, base_dir, options)
+            if result["status"] != "complete":
+                raise WorkflowError("; ".join(result["errors"]))
+            successes += 1
+        except ProRequiredError:
+            raise
+        except Exception as exc:
+            failures.append((url, str(exc)))
+            print(f"  FAILED: {exc}", file=sys.stderr, flush=True)
+    print(
+        f"\nFinished: {successes} succeeded; {len(failures)} failed"
+        f"{f'; {skipped} skipped (already processed)' if skipped else ''}."
+    )
+    for url, reason in failures:
+        print(f"  {url}: {reason}", file=sys.stderr)
+    if successes:
+        print("Each video folder has a matching MP3 and SRT to import into LingQ.")
+    return 1 if failures else 0
