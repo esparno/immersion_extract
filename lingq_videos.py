@@ -43,6 +43,7 @@ CONFIG_KEYS = {
     "output": {"directory", "playlist_layout", "urls_layout"},
     "transcription": {"macwhisper", "format"},
     "models": {"default", *LANGUAGES},
+    "limits": {"playlist", "urls"},
     "import": {"priority"},
 }
 BULK_FOLDER = "LingQ_Bulk_Import"
@@ -105,6 +106,8 @@ class Settings:
     models: dict[str, str]
     playlist_layout: str
     urls_layout: str
+    playlist_limit: int | None
+    urls_limit: int | None
 
 
 @dataclass(frozen=True)
@@ -119,6 +122,8 @@ class Options:
     priority: tuple[str, ...]
     transcript_format: str
     layout: str
+    limit: int | None = None
+    retry: bool = False
 
 
 class ProRequiredError(WorkflowError):
@@ -991,6 +996,40 @@ def write_episode_list(folder: Path, entries: list[dict[str, str]]) -> None:
     save_text_atomic(folder / "episodes.txt", "\n\n".join(blocks) + "\n")
 
 
+VIDEO_ID_RE = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/)([A-Za-z0-9_-]+)")
+
+
+def video_id_from_url(url: str) -> str | None:
+    """Return the video ID in a YouTube link, if it has a recognizable one."""
+    match = VIDEO_ID_RE.search(url)
+    return match.group(1) if match else None
+
+
+def already_processed(report: dict[str, Any], language: str, retry: bool = False) -> bool:
+    """True if an earlier run finished this episode.
+
+    Failed and partly successful episodes count too, unless retry is set.
+    """
+    finished = ("complete",) if retry else ("complete", "partial", "failed")
+    return report.get("status") in finished and report.get("language") == language
+
+
+def saved_episode_report(
+    folder: Path, layout: str, names: dict[str, str], episode: dict[str, str]
+) -> dict[str, Any]:
+    """Find an episode's report from an earlier run, or return nothing."""
+    video_id = episode.get("id") or video_id_from_url(episode["url"])
+    stem = names.get(video_id or "")
+    if not stem:
+        return {}
+    path = (
+        folder / EXTRAS_FOLDER / stem / "report.json"
+        if layout == "bulk"
+        else folder / stem / EXTRAS_FOLDER / "report.json"
+    )
+    return read_saved_json(path)
+
+
 def process_collection(
     folder: Path,
     title: str,
@@ -1019,9 +1058,23 @@ def process_collection(
     print(f"{title} | {len(episodes)} videos | {folder}", flush=True)
     successes = 0
     pairs = 0
+    processed = 0
+    skipped = 0
     failures = []
     used_auto = []
     for index, episode in enumerate(episodes, 1):
+        if options.limit:
+            saved = saved_episode_report(folder, options.layout, names, episode)
+            if not options.force and already_processed(saved, options.language, options.retry):
+                skipped += 1
+                episode["title"] = str(saved.get("title") or episode["title"])
+                episode["url"] = str(saved.get("url") or episode["url"])
+                print(f"[{index}/{len(episodes)}] Skipping, already processed: {episode['title']}")
+                continue
+            if processed >= options.limit:
+                print(f"Reached --limit {options.limit}; run again to continue.")
+                break
+        processed += 1
         print(f"[{index}/{len(episodes)}] {episode['title']}", flush=True)
         try:
             video_info = known_info.get(episode["url"]) or get_info(episode["url"], options.cookies)
@@ -1072,6 +1125,7 @@ def process_collection(
             used_auto.append(episode["title"])
         # Keep URL/title index up to date even if a later episode fails.
         write_episode_list(folder, episodes)
+    write_episode_list(folder, episodes)
     write_manifest(
         folder / "report.json",
         {
@@ -1079,6 +1133,8 @@ def process_collection(
             **report_extra,
             "language": options.language,
             "total": len(episodes),
+            "processed": processed,
+            "skipped_already_processed": skipped,
             "complete": successes,
             "partial_or_failed": len(failures),
             "failures": failures,
@@ -1088,7 +1144,8 @@ def process_collection(
     )
     where = bulk if options.layout == "bulk" else folder
     print(
-        f"\nFinished: {successes} fully complete; {len(failures)} partial/failed."
+        f"\nFinished: {successes} fully complete; {len(failures)} partial/failed"
+        f"{f'; {skipped} skipped (already processed)' if skipped else ''}."
         f"\nMP3/SRT pairs ready to import: {pairs}, in {where}"
     )
     if used_auto:
@@ -1131,7 +1188,12 @@ def process_url_batch(
                 f"Cannot name the folder after the first video ({exc}); use --batch-name"
             ) from exc
         name = slug(str(known_info[urls[0]].get("title") or "Untitled Video"))
-    episodes = [{"url": url, "title": url} for url in urls]
+    episodes = []
+    for url in urls:
+        episode = {"url": url, "title": url}
+        if video_id := video_id_from_url(url):
+            episode["id"] = video_id
+        episodes.append(episode)
     return process_collection(base_dir / name, name, episodes, options, {}, known_info)
 
 
@@ -1150,7 +1212,8 @@ def load_settings(config_file: Path) -> Settings:
                 if key not in CONFIG_KEYS.get(section, ()):
                     raise ValueError(f"unknown setting '{key}' under [{section}]")
                 values[key] = value.strip().strip("\"'")
-                if not values[key]:
+                # A blank limit means no limit.
+                if not values[key] and section != "limits":
                     raise ValueError(f"'{key}' is empty")
         macwhisper = values.get("macwhisper", DEFAULT_MACWHISPER).lower()
         if macwhisper not in MACWHISPER_MODES:
@@ -1181,6 +1244,15 @@ def load_settings(config_file: Path) -> Settings:
             raise WorkflowError(
                 f"Cannot read {config_file}: {key} must be one of: {', '.join(LAYOUTS)}"
             )
+    limits = {}
+    for key in ("playlist", "urls"):
+        try:
+            limit = int(values.get(key) or 0)
+        except ValueError:
+            raise WorkflowError(
+                f"Cannot read {config_file}: {key} under [limits] must be a whole number"
+            ) from None
+        limits[key] = limit if limit > 0 else None  # below 1 means no limit
     directory = Path(values.get("directory", DEFAULT_OUTPUT_DIR)).expanduser()
     models = {key: values[key] for key in ("default", *LANGUAGES) if key in values}
     return Settings(
@@ -1191,6 +1263,8 @@ def load_settings(config_file: Path) -> Settings:
         models,
         layouts["playlist_layout"],
         layouts["urls_layout"],
+        limits["playlist"],
+        limits["urls"],
     )
 
 
@@ -1234,6 +1308,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--batch-name",
         help="Name for the folder of a URL-list run with the bulk layout "
         "(default: the first video's title)",
+    )
+    parser.add_argument(
+        "-n",
+        "--limit",
+        type=int,
+        metavar="COUNT",
+        help="Process at most COUNT videos this run, skipping any that an earlier run "
+        "already processed, so the next run continues where this one stopped. "
+        f"0 means no limit (default: {CONFIG_FILENAME} setting, else no limit)",
+    )
+    parser.add_argument(
+        "--retry",
+        action="store_true",
+        help="With --limit, don't skip videos that failed or only partly worked earlier",
     )
     parser.add_argument("--model", help="Override the MacWhisper model ID for this run")
     parser.add_argument(
@@ -1280,14 +1368,39 @@ def read_url_file(path: Path) -> list[str]:
     return urls
 
 
+def already_processed_url(url: str, base_dir: Path, language: str, retry: bool) -> bool:
+    """True if this video's folder holds a finished report from an earlier run."""
+    video_id = video_id_from_url(url)
+    if not video_id:
+        return False
+    for folder in base_dir.glob(f"*__{slug(video_id)}"):
+        report = read_saved_json(folder / EXTRAS_FOLDER / "report.json")
+        if already_processed(report, language, retry):
+            return True
+    return False
+
+
 def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     """Process each video into its own folder, continuing past failures.
 
     Returns the exit status.
     """
     successes = 0
+    skipped = 0
+    processed = 0
     failures = []
     for i, url in enumerate(urls, 1):
+        if options.limit:
+            if not options.force and already_processed_url(
+                url, base_dir, options.language, options.retry
+            ):
+                skipped += 1
+                print(f"[{i}/{len(urls)}] Skipping, already processed: {url}")
+                continue
+            if processed >= options.limit:
+                print(f"Reached --limit {options.limit}; run again to continue.")
+                break
+        processed += 1
         print(f"[{i}/{len(urls)}]", flush=True)
         try:
             result = process(url, base_dir, options)
@@ -1299,7 +1412,10 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
         except Exception as exc:
             failures.append((url, str(exc)))
             print(f"  FAILED: {exc}", file=sys.stderr, flush=True)
-    print(f"\nFinished: {successes} succeeded; {len(failures)} failed.")
+    print(
+        f"\nFinished: {successes} succeeded; {len(failures)} failed"
+        f"{f'; {skipped} skipped (already processed)' if skipped else ''}."
+    )
     for url, reason in failures:
         print(f"  {url}: {reason}", file=sys.stderr)
     if successes:
@@ -1319,6 +1435,12 @@ def main(argv: list[str] | None = None) -> int:
         layout = args.layout or (
             settings.playlist_layout if args.playlist else settings.urls_layout
         )
+        limit = (
+            args.limit
+            if args.limit is not None
+            else (settings.playlist_limit if args.playlist else settings.urls_limit)
+        )
+        limit = limit if limit and limit > 0 else None  # below 1 means no limit
         if args.batch_name and (args.playlist or layout != "bulk"):
             raise WorkflowError("--batch-name only applies to a URL list with the bulk layout")
         # Read the inputs before creating anything, so a bad file fails cleanly.
@@ -1334,6 +1456,8 @@ def main(argv: list[str] | None = None) -> int:
             priority=settings.priority,
             transcript_format=settings.transcript_format,
             layout=layout,
+            limit=limit,
+            retry=args.retry,
         )
         base_dir = (args.output_dir or settings.output_dir).expanduser().resolve()
         base_dir.mkdir(parents=True, exist_ok=True)

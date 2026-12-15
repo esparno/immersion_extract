@@ -147,6 +147,44 @@ class PlaylistTests(FakeToolsTestCase):
 
         self.assertEqual(len(self.bulk_names()), 6)
 
+    def test_limit_processes_the_next_unprocessed_videos(self):
+        self.run_script("--pl", PLAYLIST_URL, "--limit", "2")
+        self.assertEqual(len(self.bulk_names()), 4)
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 2)
+
+        self.run_script("--pl", PLAYLIST_URL, "--limit", "2")
+        self.assertEqual(len(self.bulk_names()), 6)
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 3)
+
+        report = self.summary()
+        self.assertEqual((report["total"], report["processed"]), (3, 1))
+        self.assertEqual(report["skipped_already_processed"], 2)
+
+    def test_playlist_limit_comes_from_the_config_file(self):
+        self.write_config(limits={"playlist": 2})
+
+        self.run_script("--pl", PLAYLIST_URL)
+
+        self.assertEqual(len(self.bulk_names()), 4)
+
+    def test_an_episode_whose_details_fail_does_not_stop_the_others(self):
+        self.env["FAKE_METADATA_FAIL"] = "v=auto"
+
+        result = self.run_script("--pl", PLAYLIST_URL, expect=1)
+
+        self.assertEqual(len(self.bulk_names()), 4)
+        self.assertEqual((self.summary()["complete"], self.summary()["partial_or_failed"]), (2, 1))
+        self.assertIn("Video unavailable", result.stderr)
+
+    def test_json_without_pro_stops_a_playlist_run(self):
+        self.env["FAKE_MW_NO_PRO"] = "1"
+        self.write_config(transcription={"format": "json", "macwhisper": "always"})
+
+        result = self.run_script("--pl", PLAYLIST_URL, expect=2)
+
+        self.assertIn("not available in the free version", result.stderr)
+        self.assertEqual(len(self.calls("mw")), 1)
+
     def test_episodes_using_automatic_captions_are_listed(self):
         self.run_script("--pl", PLAYLIST_URL, "--macwhisper", "never", expect=1)
 

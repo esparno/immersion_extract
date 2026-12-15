@@ -29,6 +29,18 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual(settings.transcript_format, "srt")
         self.assertEqual(settings.models, {})
 
+    def test_limit_settings(self):
+        defaults = lingq.load_settings(self.config)
+        self.assertEqual((defaults.playlist_limit, defaults.urls_limit), (None, None))
+
+        settings = self.load("[limits]\nplaylist = 10\nurls = 0\n")
+        self.assertEqual((settings.playlist_limit, settings.urls_limit), (10, None))
+
+        for value in ("-5", ""):
+            with self.subTest(value=value):
+                settings = self.load(f"[limits]\nplaylist = {value}\n")
+                self.assertIsNone(settings.playlist_limit)
+
     def test_layout_settings(self):
         defaults = lingq.load_settings(self.config)
         self.assertEqual((defaults.playlist_layout, defaults.urls_layout), ("bulk", "episode"))
@@ -74,6 +86,8 @@ class ConfigFileTests(unittest.TestCase):
             "[import]\npriority = ,\n",
             "[transcription]\nformat = docx\n",
             "[output]\nplaylist_layout = folders\n",
+            "[limits]\nplaylist = ten\n",
+            "[limits]\nurls = 2.5\n",
             "[models]\nfr = a:b\n",
         )
         for content in mistakes:
@@ -96,11 +110,11 @@ class OutputFolderTests(FakeToolsTestCase):
         urls = self.write_urls("both")
 
         self.run_script(urls, pass_output_dir=False)
-        self.assertEqual(len(list(configured.glob("*__abcboth"))), 1)
+        self.assertEqual(len(list(configured.glob("*__both"))), 1)
         self.assertFalse(self.out.exists())
 
         self.run_script(urls)
-        self.assertEqual(len(list(self.out.glob("*__abcboth"))), 1)
+        self.assertEqual(len(list(self.out.glob("*__both"))), 1)
 
 
 if __name__ == "__main__":

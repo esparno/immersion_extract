@@ -11,7 +11,7 @@ STEM = "Mi Historia 오늘의 이야기"
 
 class SingleVideoTestCase(FakeToolsTestCase):
     def video_folder(self, video_id):
-        return next(self.out.glob(f"*__abc{video_id}"))
+        return next(self.out.glob(f"*__{video_id}"))
 
     def report(self, video_id):
         return self.read_json(self.video_folder(video_id) / "Extras" / "report.json")
@@ -105,8 +105,34 @@ class SingleVideoTests(SingleVideoTestCase):
                     else:
                         self.assertEqual(call[call.index("--cookies-from-browser") + 1], browser)
 
+    def test_a_video_whose_details_fail_does_not_stop_the_others(self):
+        self.env["FAKE_METADATA_FAIL"] = "v=manual"
+
+        result = self.run_script(self.write_urls("manual", "both"), expect=1)
+
+        self.assertTrue((self.video_folder("both") / f"{STEM}.srt").is_file())
+        self.assertIn("1 succeeded; 1 failed", result.stdout)
+
+    def test_overlong_subtitles_are_kept_and_flagged(self):
+        self.env["FAKE_MW_LONG"] = "1"
+
+        self.run_script(self.write_urls("missing"))
+
+        warnings = self.report("missing")["sources"]["macwhisper"]["qa"]["warnings"]
+        self.assertTrue(any("exceed grouping limits" in w for w in warnings))
+        self.assertIn("Una frase muy larga.", self.srt("missing"))
+
+    def test_a_failed_audio_download_is_reported_and_the_others_continue(self):
+        self.env["FAKE_AUDIO_FAIL"] = "v=manual"
+
+        result = self.run_script(self.write_urls("manual", "both"), expect=1)
+
+        self.assertIn("Requested format is not available", result.stderr)
+        self.assertTrue((self.video_folder("both") / f"{STEM}.srt").is_file())
+        self.assertEqual(self.report("manual")["status"], "failed")
+
     def test_old_layout_folder_is_left_untouched(self):
-        folder = self.out / "Earlier__abcboth"
+        folder = self.out / "Earlier__both"
         folder.mkdir(parents=True)
         (folder / "audio.mp3").write_bytes(b"EXISTING MP3")
 
@@ -189,7 +215,7 @@ class TranscriptSettingTests(SingleVideoTestCase):
         self.assertEqual(self.report("auto")["status"], "failed")
 
     def test_failed_macwhisper_falls_back_to_the_next_source(self):
-        self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"] = "abcboth"
+        self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"] = "__both"
         self.write_config(
             transcription={"macwhisper": "always"}, **{"import": {"priority": "macwhisper, manual"}}
         )
@@ -280,6 +306,33 @@ class ModelAndFormatTests(SingleVideoTestCase):
         self.assertEqual([f.name for f in extras.glob("macwhisper.*")], ["macwhisper.srt"])
 
 
+class BulkBatchProblemTests(SingleVideoTestCase):
+    def test_a_batch_cannot_be_named_when_the_first_video_cannot_be_fetched(self):
+        self.env["FAKE_METADATA_FAIL"] = "v=manual"
+
+        result = self.run_script(self.write_urls("manual", "both"), "--layout", "bulk", expect=2)
+
+        self.assertIn("--batch-name", result.stderr)
+
+    def test_a_batch_name_makes_the_first_video_irrelevant(self):
+        self.env["FAKE_METADATA_FAIL"] = "v=manual"
+
+        self.run_script(
+            self.write_urls("manual", "both"), "--layout", "bulk", "--batch-name", "Mix", expect=1
+        )
+
+        self.assertEqual(len(list((self.out / "Mix" / "LingQ_Bulk_Import").glob("*.srt"))), 1)
+
+    def test_links_without_a_recognizable_id_are_never_skipped_by_a_limit(self):
+        urls = self.root / "urls.txt"
+        urls.write_text("https://example.com/watch/a-video\n")
+
+        self.run_script(urls, "--limit", "1")
+        self.run_script(urls, "--limit", "1")
+
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 1)  # the audio is reused
+
+
 class BulkBatchTests(SingleVideoTestCase):
     def batch_folder(self, name=STEM):
         return self.out / name
@@ -295,7 +348,7 @@ class BulkBatchTests(SingleVideoTestCase):
             sorted(f.name for f in folder.iterdir()),
             ["Extras", "LingQ_Bulk_Import", "episodes.txt", "report.json"],
         )
-        second = f"{STEM} [abcmissing]"
+        second = f"{STEM} [missing]"
         self.assertEqual(
             self.bulk_names(),
             sorted([f"{STEM}.mp3", f"{STEM}.srt", f"{second}.mp3", f"{second}.srt"]),
@@ -339,6 +392,110 @@ class BulkBatchTests(SingleVideoTestCase):
             with self.subTest(options=options):
                 result = self.run_script(*options, expect=2)
                 self.assertIn("--batch-name only applies", result.stderr)
+
+
+class LimitTests(SingleVideoTestCase):
+    def downloads(self):
+        """How many videos had their audio downloaded so far."""
+        return len(self.calls("yt-dlp", "--extract-audio"))
+
+    def test_limit_stops_after_that_many_and_the_next_run_continues(self):
+        urls = self.write_urls("both", "manual", "auto", "missing")
+
+        self.run_script(urls, "--limit", "2")
+        self.assertEqual(self.downloads(), 2)
+        self.assertEqual(len(list(self.out.glob("*__*"))), 2)
+
+        result = self.run_script(urls, "-n", "2")
+        self.assertEqual(self.downloads(), 4)  # the next two, not the first two again
+        self.assertIn("Skipping, already processed", result.stdout)
+
+        result = self.run_script(urls, "-n", "2")
+        self.assertEqual(self.downloads(), 4)  # nothing left to do
+        self.assertNotIn("Reached --limit", result.stdout)
+
+    def test_limit_applies_to_the_bulk_layout_too(self):
+        urls = self.write_urls("both", "auto", "missing")
+        options = ("--layout", "bulk", "--batch-name", "Week 1", "--limit", "2")
+
+        self.run_script(urls, *options)
+        folder = self.out / "Week 1"
+        self.assertEqual(len(list((folder / "LingQ_Bulk_Import").glob("*.srt"))), 2)
+
+        self.run_script(urls, *options)
+        self.assertEqual(len(list((folder / "LingQ_Bulk_Import").glob("*.srt"))), 3)
+        self.assertEqual(self.downloads(), 3)
+        # The list keeps the titles of the videos skipped on the second run.
+        episodes = (folder / "episodes.txt").read_text(encoding="utf-8")
+        self.assertEqual(episodes.count("Title: Mi Historia"), 3)
+
+    def test_failed_videos_are_skipped_with_a_limit_and_retried_without_one(self):
+        self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"] = "__missing"
+        urls = self.write_urls("missing", "both")
+        self.run_script(urls, "--macwhisper", "always", "--limit", "1", expect=1)
+        self.assertEqual(self.downloads(), 1)
+
+        self.run_script(urls, "--macwhisper", "always", "--limit", "1", expect=0)
+        self.assertEqual(self.downloads(), 2)  # moved on to the next video
+
+        del self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"]
+        self.run_script(urls, "--macwhisper", "always")
+        self.assertTrue((self.video_folder("missing") / f"{STEM}.srt").is_file())
+
+    def test_retry_includes_failed_videos_but_still_skips_successful_ones(self):
+        self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"] = "__missing"
+        urls = self.write_urls("both", "missing", "auto")
+        self.run_script(urls, "--macwhisper", "always", "--limit", "2", expect=1)
+        self.assertEqual(self.downloads(), 2)
+
+        del self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"]
+        self.run_script(urls, "--macwhisper", "always", "--limit", "2", "--retry")
+
+        # The failed video was retried, "both" was skipped, and "auto" was next.
+        self.assertEqual(self.downloads(), 3)
+        self.assertTrue((self.video_folder("missing") / f"{STEM}.srt").is_file())
+        self.assertTrue((self.video_folder("auto") / f"{STEM}.srt").is_file())
+
+    def test_force_ignores_the_skipping(self):
+        urls = self.write_urls("missing", "auto")
+        self.run_script(urls, "--limit", "1")
+
+        self.run_script(urls, "--limit", "1", "--force")
+
+        self.assertEqual(len(self.calls("mw")), 2)
+
+    def test_limit_must_be_a_number(self):
+        result = self.run_script(self.write_urls("both"), "--limit", "ten", expect=2)
+
+        self.assertIn("invalid int value", result.stderr)
+
+    def test_limit_from_the_config_file_and_the_command_line_override(self):
+        urls = self.write_urls("both", "manual", "auto")
+        self.write_config(limits={"urls": 1})
+
+        self.run_script(urls)
+        self.assertEqual(self.downloads(), 1)
+
+        self.run_script(urls, "--limit", "2")  # the option wins over the config
+        self.assertEqual(self.downloads(), 3)
+
+    def test_zero_or_negative_means_no_limit(self):
+        for value in ("0", "-2"):
+            with self.subTest(value=value):
+                self.out = self.root / value
+                self.write_config(limits={"urls": 1})
+                self.log.unlink(missing_ok=True)
+
+                self.run_script(self.write_urls("both", "manual"), "--limit", value)
+
+                self.assertEqual(self.downloads(), 2)
+
+    def test_the_playlist_limit_does_not_apply_to_url_lists(self):
+        self.write_config(limits={"playlist": 1})
+
+        self.run_script(self.write_urls("both", "manual"))
+
+        self.assertEqual(self.downloads(), 2)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,10 @@ Import the MP3 and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's fo
 - Process a YouTube playlist, or a text file of individual video URLs.
 - Get one MP3 and one SRT per episode, with matching names.
 - Choose when MacWhisper runs and which transcript is preferred.
+- Works with the free or Pro version of MacWhisper, with your choice of model for each language.
+- Organize output as one folder of MP3/SRT pairs for bulk import, or a folder per video.
+- Work through long lists in steps with `--limit`.
+- Set your defaults in a `config.ini` file.
 - Regroup short MacWhisper segments into readable timed subtitles without paraphrasing the recognized speech.
 - Keep the original captions and MacWhisper output, so reruns don't repeat finished work.
 - Continue with other videos when an episode fails.
@@ -133,12 +137,14 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--language {ko,es}`, `-l {ko,es}` | Transcript language | `ko` |
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
 | `--model MODEL_ID` | Override the MacWhisper model | `config.ini` setting, else the app's selection |
+| `-n COUNT`, `--limit COUNT` | Process at most COUNT videos, skipping ones an earlier run already processed; `0` means no limit | `config.ini` setting, else no limit |
+| `--retry` | With `--limit`, retry videos that failed or only partly worked | Off |
 | `--layout {bulk,episode}` | Organize output as one folder of pairs, or a folder per video | `config.ini` setting, else `bulk` for playlists and `episode` for URL lists |
 | `--batch-name NAME` | Folder name for a URL-list run with the bulk layout | The first video's title |
 | `--macwhisper MODE` | When to transcribe: `always`, `no_manual`, `missing_any`, `never` | `config.ini` setting, else `no_manual` |
 | `--browser NAME`, `-b NAME`, `--cookies-from-browser NAME` | Browser from which yt-dlp reads cookies | `chrome` |
 | `--no-browser-cookies` | Disable browser cookie extraction | Off |
-| `--force` | Re-run MacWhisper instead of reusing saved JSON | Off |
+| `--force` | Re-run MacWhisper even if a transcript is saved; with `--limit`, also stop skipping processed videos | Off |
 | `--help`, `-h` | Show help and exit | — |
 
 Supported browsers: `chrome`, `firefox`, `safari`, `brave`, `edge`. The browser selection and `--no-browser-cookies` options are mutually exclusive.
@@ -157,6 +163,15 @@ Supported browsers: `chrome`, `firefox`, `safari`, `brave`, `edge`. The browser 
 
 # Re-transcribe previously downloaded audio
 ./run_lingq_videos.sh -l es --force
+
+# Do 10 videos at a time: run it again for the next 10
+./run_lingq_videos.sh --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10
+
+# Try the failed videos again, still 10 at a time
+./run_lingq_videos.sh --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10 --retry
+
+# Put a list of URLs into one folder of MP3/SRT pairs, with a name you choose
+./run_lingq_videos.sh --layout bulk --batch-name "Week 1"
 ```
 
 ### YouTube authentication
@@ -176,6 +191,7 @@ cp config.example.ini config.ini
 | Setting | Values | Default |
 | --- | --- | --- |
 | `directory` under `[output]` | Where output goes, including the folder's name | `~/Lingq_Videos` |
+| `playlist` and `urls` under `[limits]` | Most videos to process per run (see `--limit`); omit or use `0` for no limit | No limit |
 | `playlist_layout`, `urls_layout` under `[output]` | `bulk` (one folder of matching MP3/SRT pairs) or `episode` (a folder per video) | `bulk` and `episode` |
 | `macwhisper` under `[transcription]` | When to transcribe (below) | `no_manual` |
 | `format` under `[transcription]` | `srt` (works without Pro) or `json` (needs Pro, detects speakers) | `srt` |
@@ -191,7 +207,7 @@ cp config.example.ini config.ini
 
 The first source in `priority` that is available becomes the episode's SRT. Leave a source out to never import it. A saved MacWhisper transcript is used under any `macwhisper` value.
 
-`--output-dir` and `--macwhisper` override the file for a single run. If you change `directory`, move your existing output there, or it will be downloaded and transcribed again.
+Command-line options override the file for a single run: `--output-dir`, `--model`, `--macwhisper`, `--layout` and `--limit`. If you change `directory`, move your existing output there, or it will be downloaded and transcribed again.
 
 ## Output and LingQ import
 
@@ -237,8 +253,6 @@ To import:
 
 This tool prepares local files; it does not upload anything to LingQ.
 
-Folders created by earlier versions of this tool are left untouched: the script stops instead of changing them.
-
 ## Transcript handling and quality checks
 
 | Source | Handling |
@@ -247,7 +261,7 @@ Folders created by earlier versions of this tool are left untouched: the script 
 | Automatic YouTube captions | Saved as downloaded; imported only according to `priority`. |
 | MacWhisper | Saved as SRT, or as JSON with speaker detection (Pro), and regrouped for study. |
 
-Caption selection prefers the requested language and then matching regional variants (for example, `es-419` or `es-MX`). It does not translate the audio. Automatic captions may be inaccurate; `report.json` lists playlist episodes that use them.
+Caption selection prefers the requested language and then matching regional variants (for example, `es-419` or `es-MX`). It does not translate the audio. Automatic captions may be inaccurate; in the bulk layout, `report.json` lists the episodes that use them.
 
 MacWhisper grouping combines adjacent segments (from the same speaker, when known), preferring sentence endings, pauses and punctuation. It targets roughly five-second cues, with ordinary upper limits of eight seconds and 90 characters for Korean or 120 for Spanish. A short sentence tail can extend the duration limit by up to 1.5 seconds. A single overly long segment is retained rather than divided using invented timestamps. Small timing glitches in MacWhisper output (up to two seconds out of order, or zero-length segments) are repaired without reordering any words; larger errors fail the transcript.
 
@@ -257,11 +271,12 @@ The built-in checks validate cue timing and that the SRT matches the transcript.
 
 ## Rerunning and recovering from failures
 
-- Rerun with the same input, language and destination to reuse downloaded MP3s, captions and MacWhisper JSON. Video details are still fetched from YouTube.
+- Rerun with the same input, language and destination to reuse downloaded MP3s, captions and MacWhisper transcripts. Video details are still fetched from YouTube.
+- To work through a long list in steps, use `--limit`: `-n 10` processes 10 videos, and running it again does the next 10. A video counts as processed once an earlier run finished it, even if it failed. Add `--retry` to try failed videos again (successful ones are still skipped), or run without `--limit`. `--force` also redoes the transcription.
 - Changing `priority` and rerunning replaces the SRT using what is already saved.
 - Use `--force` to transcribe again, for example after changing models. It does not download audio or captions again.
 - A folder holds one language. To process the same videos in another language, use a different `--output-dir`.
-- One failed episode does not stop the run. Check `report.json` in the playlist folder, or `Extras/report.json` in an episode's folder.
+- One failed episode does not stop the run. Check `report.json` in the playlist or batch folder (bulk layout), or `Extras/report.json` in a video's folder (episode layout).
 
 ## Troubleshooting
 
@@ -292,7 +307,7 @@ For a public video, repeat without `--cookies-from-browser chrome` to isolate au
 
 ### `Missing command` or MacWhisper fails
 
-Confirm the dependencies in the installation section, especially `mw version`. Check the model ID, downloaded model, the `format` setting and CLI permissions. A missing or failing MacWhisper CLI is reported when transcription is attempted; the initial tool check only covers yt-dlp, ffmpeg and ffprobe.
+Confirm the dependencies in the installation section, especially `mw version`. Check the model ID, downloaded model, the `format` setting (`json` needs Pro) and CLI permissions. A missing or failing MacWhisper CLI is reported when transcription is attempted; the initial tool check only covers yt-dlp, ffmpeg and ffprobe.
 
 ### Missing manual or automatic captions
 
@@ -310,7 +325,7 @@ Run the test suite from the project directory:
 python3 -m unittest discover -s tests -v
 ```
 
-Tests cover transcript parsing and grouping, settings, source priority, Spanish and Korean handling, preservation of repetitions, output layout, caching and partial failures. External tools are simulated in the workflow tests.
+Tests cover transcript parsing and grouping, settings and options, source priority, both layouts, `--limit`, caching, input checking and failure handling. External tools are simulated in the workflow tests.
 
 ## Responsible use
 

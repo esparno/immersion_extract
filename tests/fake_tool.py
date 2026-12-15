@@ -8,6 +8,9 @@ FAKE_TOOL_LOG so tests can check what was run.
 Environment switches for simulating failures:
     FAKE_MANUAL_FAIL               manual caption downloads fail
     FAKE_MW_FAIL_IF_PATH_CONTAINS  transcription fails for matching audio paths
+    FAKE_METADATA_FAIL             video details fail for links containing this text
+    FAKE_AUDIO_FAIL                audio downloads fail for links containing this text
+    FAKE_MW_LONG                   MacWhisper returns one overlong segment
     FAKE_MW_NO_PRO                 JSON export is refused, as without MacWhisper Pro
 """
 
@@ -28,10 +31,17 @@ PLAYLIST = {
         {"id": "missing", "title": "Lesson three: Office"},
     ],
 }
+LONG_SEGMENTS = [{"start": 0, "end": 13000, "text": "Una frase muy larga."}]
 MACWHISPER_SEGMENTS = [
     {"start": 0, "end": 2200, "text": "Um... I mean, I... I think so.", "speaker": "Speaker 1"},
     {"start": 2300, "end": 4600, "text": "Yes, yes.", "speaker": "Speaker 2"},
 ]
+
+
+def srt_time(ms):
+    """Format milliseconds as an SRT timestamp, for clips under an hour."""
+    seconds, milli = divmod(ms, 1000)
+    return f"00:{seconds // 60:02}:{seconds % 60:02},{milli:03}"
 
 
 def value_after(args, flag):
@@ -44,7 +54,7 @@ def video_metadata(url):
     kind = next((k for k in VIDEO_KINDS if f"v={k}" in url), "missing")
     vtt = [{"ext": "vtt"}]
     return {
-        "id": f"abc{kind}",
+        "id": kind,
         "title": VIDEO_TITLE,
         "webpage_url": url,
         "subtitles": {"ko": vtt, "es-419": vtt} if kind in ("both", "manual") else {},
@@ -73,6 +83,10 @@ def download_captions(args):
 
 
 def download_audio(args):
+    failing = os.environ.get("FAKE_AUDIO_FAIL")
+    if failing and failing in args[-1]:
+        print("ERROR: Requested format is not available", file=sys.stderr)
+        sys.exit(1)
     """Write a placeholder MP3 after checking the requested options."""
     if "--audio-format" not in args or value_after(args, "--audio-format") != "mp3":
         sys.exit(15)
@@ -84,8 +98,13 @@ def download_audio(args):
 
 def yt_dlp(args):
     """Act as yt-dlp for metadata, caption and audio requests."""
+    failing = os.environ.get("FAKE_METADATA_FAIL")
+    if "-J" in args and "--flat-playlist" not in args and failing and failing in args[-1]:
+        print("ERROR: Video unavailable", file=sys.stderr)
+        sys.exit(1)
     if "-J" in args:
-        print(json.dumps(PLAYLIST if "--flat-playlist" in args else video_metadata(args[-1])))
+        is_playlist = "--flat-playlist" in args and "list=" in args[-1]
+        print(json.dumps(PLAYLIST if is_playlist else video_metadata(args[-1])))
     elif "--skip-download" in args:
         download_captions(args)
     elif "--extract-audio" in args:
@@ -106,14 +125,15 @@ def macwhisper(args):
     if os.environ.get("FAKE_MW_NO_PRO") and value_after(args, "--format") == "json":
         print("Error: this format requires a MacWhisper Pro license.", file=sys.stderr)
         sys.exit(1)
+    segments = LONG_SEGMENTS if os.environ.get("FAKE_MW_LONG") else MACWHISPER_SEGMENTS
     if value_after(args, "--format") == "json":
-        content = json.dumps({"segments": MACWHISPER_SEGMENTS})
+        content = json.dumps({"segments": segments})
     else:
-        first, second = (segment["text"] for segment in MACWHISPER_SEGMENTS)
-        content = (
-            f"1\n00:00:00,000 --> 00:00:02,200\n{first}\n\n"
-            f"2\n00:00:02,300 --> 00:00:04,600\n{second}\n"
-        )
+        blocks = [
+            f"{i}\n{srt_time(s['start'])} --> {srt_time(s['end'])}\n{s['text']}"
+            for i, s in enumerate(segments, 1)
+        ]
+        content = "\n\n".join(blocks) + "\n"
     pathlib.Path(value_after(args, "--output")).write_text(content, encoding="utf-8")
 
 

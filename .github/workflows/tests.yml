@@ -1,9 +1,8 @@
 name: Tests
 
 on:
+  # Every push to any branch, which includes merges into master.
   push:
-    branches: [main]
-  pull_request:
 
 jobs:
   test:
