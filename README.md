@@ -238,7 +238,7 @@ Everything that depends on the language is in `config.ini`, in `[languages]` (fo
 | `speaker_labels` | Words that start a speaker label such as `Speaker 1:`, which is removed. |
 | `no_space_languages` | Languages written without spaces between words (such as `ja`, `zh`, `th`). Their subtitle pieces are joined without a space, and the lesson word-count warning is skipped. |
 | `caption_variants` | The YouTube caption variants to look for, best first, such as `es-mx` then `es-419`. Any other track in the same language is used after them. Never another language. |
-| `prefer_original` | `yes` to use the video's own caption track first, when YouTube makes that clear (always for automatic captions, sometimes for manual ones). |
+| `prefer_original` | `yes` (the default) to use the video's own caption track first, when YouTube makes that clear (always for automatic captions, sometimes for manual ones); `no` to use your variants first. |
 | `save_both` | `yes` to also keep the other one (the original, or your preferred variant) in the episode's extras folder, named by its variant, such as `manual.es-es.srt`. |
 | `separate_variants` | Languages (such as `zh`, `sr`) where a regional code gets a folder of its own. By default `pt` and `pt-BR` count as the same language. |
 | `youtube_code`, `macwhisper_code` | If YouTube or MacWhisper uses a different code from the one you give. MacWhisper is normally given only the language (`pt` for `pt-BR`), because it accepts two-letter codes. |

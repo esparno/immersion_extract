@@ -265,17 +265,25 @@ class CaptionChoiceTests(unittest.TestCase):
     def test_the_original_manual_track_is_the_one_named_as_the_videos_language(self):
         info = {**self.manual("es-mx", "es-es"), "language": "es-ES"}
 
-        normal = youtube.plan_captions(info, self.profile(""), "manual")
+        normal = youtube.plan_captions(info, self.profile("prefer_original = no"), "manual")
         first = self.profile("prefer_original = yes")
         original_first = youtube.plan_captions(info, first, "manual")
 
         self.assertEqual(normal, ("es-mx", None))
         self.assertEqual(original_first, ("es-es", None))
 
+    def test_the_original_is_preferred_unless_the_settings_say_otherwise(self):
+        info = {**self.manual("es-mx", "es-es"), "language": "es-es"}
+
+        self.assertTrue(languages.resolve_profile("es").prefer_original)
+        self.assertEqual(youtube.plan_captions(info, self.profile(""), "manual"), ("es-es", None))
+
     def test_both_keeps_the_other_one_too(self):
         info = {**self.manual("es-mx", "es-es"), "language": "es-es"}
 
-        mine = youtube.plan_captions(info, self.profile("save_both = yes"), "manual")
+        mine = youtube.plan_captions(
+            info, self.profile("save_both = yes\nprefer_original = no"), "manual"
+        )
         theirs = youtube.plan_captions(
             info, self.profile("save_both = yes\nprefer_original = yes"), "manual"
         )

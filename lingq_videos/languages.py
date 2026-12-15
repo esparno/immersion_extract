@@ -225,7 +225,7 @@ def resolve_profile(code: str, settings: LanguageSettings | None = None) -> Lang
         if markers or labels
         else NO_CLEANUP,
         caption_variants=_pick(own, "caption_variants", ()),
-        prefer_original=_pick(sections, "prefer_original", False),
+        prefer_original=_pick(sections, "prefer_original", True),
         save_both=_pick(sections, "save_both", False),
         youtube_code=_pick(own, "youtube_code", code),
         macwhisper_code=_pick(own, "macwhisper_code", base),

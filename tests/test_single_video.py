@@ -681,7 +681,11 @@ class LanguageRunTests(SingleVideoTestCase):
     def test_the_preferred_variant_wins_and_the_original_is_kept_with_save_both(self):
         self.with_info(subtitles={"es-mx": VTT, "es-es": VTT}, language="es-es")
         self.write_config(
-            languages__es={"caption_variants": "\n    es-mx\n    es-es", "save_both": "yes"}
+            languages__es={
+                "caption_variants": "\n    es-mx\n    es-es",
+                "save_both": "yes",
+                "prefer_original": "no",
+            }
         )
         self.run_script(self.write_urls("both"), "--language", "es")
 
