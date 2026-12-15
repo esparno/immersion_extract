@@ -16,6 +16,11 @@ FAKE_TOOL = Path(__file__).with_name("fake_tool.py")
 # Make lingq_videos importable however the tests are launched.
 sys.path.insert(0, str(ROOT))
 
+# Keep every test away from the real LingQ: no real API key, and an address nothing listens at.
+# Tests that talk to the local stand-in (fake_lingq.py) replace both for themselves.
+os.environ.pop("LINGQ_API_KEY", None)
+os.environ["LINGQ_API_BASE"] = "http://127.0.0.1:9"
+
 
 # The language settings every test run starts from: the cleanup lists that config.example.ini
 # suggests, and Korean as the language, since the program has no built-in language.

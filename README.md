@@ -423,6 +423,9 @@ The code is in the `lingq_videos/` package, one module per job:
 | `macwhisper.py` | Running MacWhisper and reading its output |
 | `subtitles.py`, `grouping.py`, `quality.py` | Reading, joining and checking subtitles |
 | `names.py` | Short, unique file names that fit LingQ's title limit |
+| `upload.py` | The upload command's work: reading a bulk folder, planning requests, adding YouTube links |
+| `lingq_api.py` | Talking to LingQ: the API key, courses, lessons and the import request |
+| `upload_cli.py` | The `upload` and `courses` commands |
 | `files.py`, `errors.py` | Small shared helpers |
 
 Format and check the code with [ruff](https://docs.astral.sh/ruff/) (its settings are in `pyproject.toml`):
@@ -437,7 +440,7 @@ Run the test suite from the project directory:
 python3 -m unittest discover -s tests -v
 ```
 
-Tests cover transcript parsing and grouping, settings and options, source priority, both layouts, `--limit`, caching, input checking and failure handling. External tools are simulated in the workflow tests.
+Tests cover transcript parsing and grouping, settings and options, source priority, both layouts, `--limit`, caching, input checking, failure handling, and the upload and courses commands. External tools are simulated in the workflow tests, and the upload tests talk to a small local stand-in for LingQ. The test setup removes `LINGQ_API_KEY` and points the API address at nothing, so no test can reach the real LingQ or use your key.
 
 ## Responsible use
 

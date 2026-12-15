@@ -1,0 +1,308 @@
+"""Talking to LingQ's web service: the API key, courses, lessons and the bulk import request.
+
+Everything here is a plain HTTPS request with the API key in an Authorization header. The
+import request has the format of LingQ's own "Lessons in Bulk" page, which was read from the
+page's code, not from documentation, so LingQ can change it.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+from urllib import error, parse
+from urllib.request import Request, urlopen
+
+from .errors import WorkflowError
+
+API_KEY_VARIABLE = "LINGQ_API_KEY"
+BASE_URL_VARIABLE = "LINGQ_API_BASE"  # only for tests: where requests are sent
+DEFAULT_BASE_URL = "https://www.lingq.com"
+LINGQ_LIMIT_MB = 200  # LingQ's servers refuse requests of about this size (HTTP 413)
+IMPORT_TIMEOUT_SECONDS = 600  # an import request can carry hundreds of megabytes
+TIMEOUT_SECONDS = 60
+MAX_PAGES = 50  # a stop, in case LingQ never says a list has ended
+LINK_WAITS = (0.0, 1.0, 3.0, 8.0)  # seconds before each try at putting a video on a lesson
+
+
+class RequestTooLargeError(WorkflowError):
+    """LingQ refused an import request, or hung up on it, because it was too big."""
+
+
+def base_url() -> str:
+    """Where requests go: LingQ, unless a test points the tool at a local server."""
+    url = os.environ.get(BASE_URL_VARIABLE, DEFAULT_BASE_URL).rstrip("/")
+    parts = parse.urlsplit(url)
+    local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
+    if parts.scheme != "https" and not local:
+        raise WorkflowError(f"{BASE_URL_VARIABLE} must be an https address (or http://localhost)")
+    return url
+
+
+def find_api_key(from_settings: str | None) -> str:
+    """The API key: the environment variable first, then config.ini."""
+    key = (os.environ.get(API_KEY_VARIABLE) or from_settings or "").strip()
+    if not key:
+        raise WorkflowError(
+            f"No LingQ API key. Set the {API_KEY_VARIABLE} environment variable, or add "
+            "'api_key = ...' under [lingq] in config.ini."
+        )
+    return key
+
+
+def _readable(text: str) -> str:
+    """A reply's text for a message: without HTML tags, and short."""
+    return " ".join(re.sub(r"<[^>]+>", " ", text).split())[:200]
+
+
+def _http_error(exc: error.HTTPError, doing: str) -> WorkflowError:
+    """An error reply from LingQ as a message ("doing" says what was being asked)."""
+    if exc.code in (401, 403):
+        return WorkflowError(
+            f"LingQ refused the API key (HTTP {exc.code}). Check {API_KEY_VARIABLE}."
+        )
+    detail = _readable(exc.read().decode("utf-8", errors="replace"))
+    return WorkflowError(f"LingQ rejected {doing} (HTTP {exc.code}): {detail}")
+
+
+def _send(request: Request, doing: str, timeout: int = TIMEOUT_SECONDS) -> str:
+    """Send a request and return the reply's text; failures become WorkflowErrors."""
+    try:
+        with urlopen(request, timeout=timeout) as response:  # noqa: S310
+            return response.read().decode("utf-8", errors="replace")
+    except error.HTTPError as exc:
+        raise _http_error(exc, doing) from exc
+    except (error.URLError, TimeoutError, OSError) as exc:
+        raise WorkflowError(f"Could not reach LingQ: {getattr(exc, 'reason', exc)}") from exc
+
+
+def _headers(key: str, **more: str) -> dict[str, str]:
+    """The headers every request carries."""
+    return {
+        "Authorization": f"Token {key}",
+        "Accept": "application/json",
+        "User-Agent": "immersion-extract",
+        **more,
+    }
+
+
+def _parse_object(text: str) -> dict[str, Any]:
+    """A reply that should be a JSON object."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        value = None
+    if not isinstance(value, dict):
+        raise WorkflowError(f"LingQ's reply was not understood: {text[:200]!r}")
+    return value
+
+
+def get_json(key: str, path: str) -> dict[str, Any]:
+    """Read something from LingQ (GET)."""
+    request = Request(f"{base_url()}{path}", headers=_headers(key))
+    return _parse_object(_send(request, "the request"))
+
+
+def patch_json(key: str, path: str, body: dict[str, Any]) -> None:
+    """Change something on LingQ (PATCH, with a JSON body)."""
+    request = Request(
+        f"{base_url()}{path}",
+        data=json.dumps(body).encode(),
+        method="PATCH",
+        headers=_headers(key, **{"Content-Type": "application/json"}),
+    )
+    _send(request, "the update")
+
+
+def _list_items(key: str, path: str, query: str) -> list[tuple[int, str]]:
+    """Every (id, title) in one of LingQ's paged lists."""
+    items: list[tuple[int, str]] = []
+    for page in range(1, MAX_PAGES + 1):
+        reply = get_json(key, f"{path}?page={page}&page_size=100&{query}")
+        for item in reply.get("results") or []:
+            if isinstance(item, dict) and isinstance(item.get("id"), int):
+                items.append((item["id"], str(item.get("title") or "")))
+        if not reply.get("next"):
+            break
+    return items
+
+
+def list_courses(key: str, language: str, search: str | None = None) -> list[tuple[int, str]]:
+    """Your courses in a language as (id, title), most recently used first.
+
+    A search word keeps the courses whose title contains it, ignoring capitals.
+    """
+    courses = _list_items(
+        key, f"/api/v3/{parse.quote(language)}/collections/my/", "sort=recentUsed"
+    )
+    if search:
+        courses = [c for c in courses if search.casefold() in c[1].casefold()]
+    return courses
+
+
+def list_lessons(key: str, language: str, course_id: int) -> list[tuple[int, str]]:
+    """The lessons of a course as (id, title)."""
+    path = f"/api/v3/{parse.quote(language)}/collections/{course_id}/lessons/"
+    return _list_items(key, path, "sortBy=pos")
+
+
+def resolve_course(value: str, key: str, language: str) -> int:
+    """A course ID from a number, or from a course's title (looked up on LingQ)."""
+    if value.strip().isdigit():
+        return int(value)
+    matches = list_courses(key, language, value)
+    exact = [c for c in matches if c[1].casefold() == value.strip().casefold()]
+    matches = exact or matches
+    if not matches:
+        raise WorkflowError(
+            f"No {language} course has {value!r} in its title. "
+            "List them with the courses command."
+        )
+    if len(matches) > 1:
+        listing = "\n".join(f"  {course_id}  {title}" for course_id, title in matches[:10])
+        raise WorkflowError(f"More than one course matches {value!r}; use its number:\n{listing}")
+    return matches[0][0]
+
+
+def set_video_link(key: str, language: str, lesson_id: int, link: str) -> None:
+    """Put a YouTube video on a lesson and check that LingQ kept it.
+
+    LingQ can accept an update and then lose it (a lesson is still being processed just after
+    it is imported), so the lesson is read back, and the update is sent again if it is not
+    there. `video` is what makes LingQ attach the video; the other two say where it is from.
+    """
+    path = f"/api/v3/{parse.quote(language)}/lessons/{lesson_id}/"
+    body = {"originalUrl": link, "external_type": "youtube", "video": link}
+    for wait in LINK_WAITS:
+        time.sleep(wait)
+        patch_json(key, path, body)
+        if get_json(key, path).get("videoUrl") == link:
+            return
+    raise WorkflowError("LingQ did not keep the video link")
+
+
+class MultipartBody(io.RawIOBase):
+    """A multipart/form-data body that reads its files as it is sent, not all at once."""
+
+    def __init__(self, fields: list[tuple[str, str]], files: list[Path]) -> None:
+        self.boundary = uuid.uuid4().hex
+        self._chunks: list[bytes | Path] = []  # text to send, or a file to read and send
+        for name, value in fields:
+            self._chunks.append(
+                f'--{self.boundary}\r\nContent-Disposition: form-data; name="{name}"'
+                f"\r\n\r\n{value}\r\n".encode()
+            )
+        for path in files:
+            kind = "audio/mpeg" if path.suffix == ".mp3" else "application/x-subrip"
+            self._chunks.append(
+                f'--{self.boundary}\r\nContent-Disposition: form-data; name="files"; '
+                f'filename="{path.name}"\r\nContent-Type: {kind}\r\n\r\n'.encode()
+            )
+            self._chunks.append(path)
+            self._chunks.append(b"\r\n")
+        self._chunks.append(f"--{self.boundary}--\r\n".encode())
+        self.length = sum(
+            chunk.stat().st_size if isinstance(chunk, Path) else len(chunk)
+            for chunk in self._chunks
+        )
+        self._index = 0  # the chunk being sent
+        self._open_file: Any = None
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        while self._index < len(self._chunks):
+            chunk = self._chunks[self._index]
+            if isinstance(chunk, Path):
+                if self._open_file is None:
+                    self._open_file = chunk.open("rb")
+                data = self._open_file.read(len(buffer))
+                if not data:
+                    self._open_file.close()
+                    self._open_file = None
+                    self._index += 1
+                    continue
+            else:
+                data, self._chunks[self._index] = chunk[: len(buffer)], chunk[len(buffer) :]
+                if not self._chunks[self._index]:
+                    self._index += 1
+                if not data:
+                    continue
+            buffer[: len(data)] = data
+            return len(data)
+        return 0
+
+    def close(self) -> None:
+        if self._open_file is not None:
+            self._open_file.close()
+        super().close()
+
+
+def send_import(
+    key: str,
+    language: str,
+    course_id: int | None,
+    course_title: str,
+    lessons: list[tuple[int, str, Path, Path]],
+) -> dict[str, Any]:
+    """Send one import request and return LingQ's reply.
+
+    Each lesson is (position in the course, title, audio file, subtitle file). The request
+    adds them to the course, or makes a new course with that title when there is no ID.
+    """
+    files: list[Path] = []
+    described = []
+    for position, title, audio, subtitles in lessons:
+        described.append(
+            {"pos": position, "title": title, "files": [len(files), len(files) + 1]}
+        )
+        files += [audio, subtitles]
+    course = ("collection", str(course_id)) if course_id else ("collection_title", course_title)
+    body = MultipartBody(
+        [
+            course,
+            ("lessons", json.dumps(described, ensure_ascii=False)),
+            ("status", "private"),
+            ("save", "true"),
+            ("saved", "true"),
+        ],
+        files,
+    )
+    request = Request(
+        f"{base_url()}/api/v3/{parse.quote(language)}/collections/import/",
+        data=body,
+        method="POST",
+        headers=_headers(
+            key,
+            **{
+                "Content-Type": f"multipart/form-data; boundary={body.boundary}",
+                "Content-Length": str(body.length),
+            },
+        ),
+    )
+    size = f"{len(lessons)} lessons, {body.length / (1024 * 1024):.0f} MB"
+    too_large = (
+        f"This request ({size}) was too large for LingQ, which refuses requests of about "
+        f"{LINGQ_LIMIT_MB} MB or more."
+    )
+    try:
+        text = _send(request, "the upload", IMPORT_TIMEOUT_SECONDS)
+    except WorkflowError as exc:
+        cause = exc.__cause__
+        if isinstance(cause, error.HTTPError) and cause.code == 413:
+            raise RequestTooLargeError(too_large) from exc
+        reason = getattr(cause, "reason", cause)
+        if isinstance(reason, (BrokenPipeError, ConnectionResetError)):  # hung up mid-upload
+            raise RequestTooLargeError(
+                f"LingQ closed the connection while the request was being sent. {too_large}"
+            ) from exc
+        raise
+    finally:
+        body.close()
+    return _parse_object(text)

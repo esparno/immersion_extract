@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import configparser
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,8 @@ from .languages import (
 )
 
 
+# The folder holding config.ini and youtube_urls.txt.
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 # Optional settings file in the project folder; see config.example.ini.
 CONFIG_FILENAME = "config.ini"
 DEFAULT_OUTPUT_DIR = "~/Lingq_Videos"
@@ -54,13 +57,13 @@ class Settings:
     models: dict[str, str]
     language: str | None
     languages: LanguageSettings
-    lingq_api_key: str | None
+    lingq_api_key: str | None  # [lingq] api_key; the LINGQ_API_KEY variable is used first
     playlist_layout: str
     urls_layout: str
     playlist_limit: int | None
     urls_limit: int | None
-    upload_limit: int | None
-    upload_request_mb: float | None
+    upload_limit: int | None  # most lessons per upload run (None: all)
+    upload_request_mb: float | None  # largest upload request in MB (None: the built-in size)
     playlist_reverse: bool
     urls_reverse: bool
 
@@ -85,6 +88,14 @@ class Options:
     def __post_init__(self) -> None:
         if self.profile is None:
             object.__setattr__(self, "profile", default_profile(self.language))
+
+
+def language_argument(value: str) -> str:
+    """Read a --language option, so that a mistake is explained."""
+    try:
+        return language_code(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def _read_values(
