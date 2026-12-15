@@ -314,12 +314,22 @@ immersion-extract upload "$HOME/Lingq_Videos/Playlist Title__PLAYLIST_ID" --dry-
 immersion-extract upload "Playlist Title__PLAYLIST_ID"                                 # a folder name works too
 ```
 
+**Finding a course's number.** `courses` lists your LingQ courses with their numbers, newest first, in one language (`--language`, else the `language` setting). Add a word to filter them by title:
+
+```bash
+immersion-extract courses --language es
+immersion-extract courses "test upload"
+# 3005692  test upload course
+```
+
+The number is also the last part of a course's address in LingQ's course editor. `upload --course` accepts the number or the title.
+
 **Setup.** Get your API key from your LingQ account settings. Set it as the `LINGQ_API_KEY` environment variable, for example `export LINGQ_API_KEY=...` in `~/.zshrc`. Or put `api_key = ...` under `[lingq]` in `config.ini`, which is kept out of git. The variable wins if both are set. Never put the key in a file that is committed or shared.
 
 | Option | What it does | Default |
 | --- | --- | --- |
 | `FOLDER` | The bulk folder (it has a `LingQ_Bulk_Import` folder), or its name inside the output folder | Required |
-| `--course ID` | Add the lessons to this existing course (the number in its LingQ address) | A new course |
+| `--course ID_OR_NAME` | Add the lessons to this existing course instead of making a new one: its number, or its title (or part of it, if only one course matches). A title is looked up on LingQ, so it needs the API key even with `--dry-run` | A new course |
 | `--title NAME` | Name of the new course | The folder's name without its ID, shortened to 60 bytes |
 | `--language CODE` | LingQ's code for the language | The language the folder was downloaded in; a regional code such as `pt-br` is sent as `pt` |
 | `--output-dir DIR` | Where to look for a folder given by name | `config.ini` setting |
@@ -328,6 +338,7 @@ immersion-extract upload "Playlist Title__PLAYLIST_ID"                          
 | `--dry-run` | List what would be sent, in order, without sending anything or needing a key | Off |
 
 - Lessons are titled by their file names and ordered as in the playlist. They go in requests of up to 195 MB each (LingQ's servers refuse requests of about 200 MB or more, with an HTTP 413 error), one request at a time, so a failure loses little. A lesson too big for one request is left out with a note.
+- **YouTube video on each lesson.** LingQ's import has no place for a link, so after the upload each lesson is found in the course by its title and updated with its video's YouTube link, which makes LingQ show the video with the lesson. The links come from `episodes.txt` (or `playlist_episodes.txt` in folders made by older versions). A lesson with no link is still uploaded, and the tool says how many had none. If a link can't be added, the lesson stays uploaded and the next run adds just the link; lessons uploaded earlier without one get it the same way. A course with two lessons of the same title gets no link on those two, since it can't tell which is which.
 - Lessons that LingQ accepted are recorded in `Extras/lingq_upload.json`, with the course. Run it again and those are skipped; new episodes go to the same course. Lessons LingQ refused are listed and tried again next time.
 - It stops if the folder still has names waiting to be shortened (finish the download run first), and leaves out any pair missing its MP3 or SRT, or with audio over LingQ's 200 MB limit.
 - Lessons are private. Test with `--dry-run`, then with a few episodes on a course you can delete.

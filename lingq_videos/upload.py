@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,8 +24,9 @@ from typing import Any
 from urllib import error, parse, request
 
 from . import names as naming
+from . import youtube
 from .errors import WorkflowError
-from .files import BULK_FOLDER, EXTRAS_FOLDER, read_saved_json, write_json
+from .files import BULK_FOLDER, EXTRAS_FOLDER, read_saved_json, safe_name, write_json
 from .renaming import PENDING_FILE, load_pending
 
 API_KEY_VARIABLE = "LINGQ_API_KEY"
@@ -38,6 +40,8 @@ MIB = 1024 * 1024
 DEFAULT_REQUEST_MB = 195
 LINGQ_LIMIT_MB = 200
 TIMEOUT_SECONDS = 600
+LINK_WAITS = (0.0, 1.0, 3.0, 8.0)  # seconds before each try at putting a link on a lesson
+MAX_COURSE_PAGES = 50  # a stop, in case LingQ never says a list has ended
 MAX_COURSE_TITLE_BYTES = naming.MAX_NAME_BYTES  # a guess: the page limits lesson titles to 60
 
 
@@ -65,6 +69,7 @@ class Plan:
     already_uploaded: int = 0
     remaining: int = 0  # lessons left for a later run because of the limit
     skipped: list[str] = field(default_factory=list)  # reasons a file was left out
+    links: dict[str, str] = field(default_factory=dict)  # lesson title: its YouTube link
 
 
 def lingq_language(folder_language: str) -> str:
@@ -89,6 +94,40 @@ def _video_ids_in_order(folder: Path) -> list[str]:
         flags=re.MULTILINE,
     )
     return list(dict.fromkeys(found))
+
+
+def watch_url(url: str) -> str | None:
+    """A YouTube link in the plain form LingQ shows, or None if it has no video ID."""
+    video_id = youtube.video_id_from_url(url)
+    return f"https://www.youtube.com/watch?v={video_id}" if video_id else None
+
+
+def find_links(folder: Path, titles: set[str]) -> dict[str, str]:
+    """The YouTube link of each lesson, from the folder's episode list.
+
+    A folder made by this tool has episodes.txt (with each video's link) and a file that says
+    which video each name belongs to. Older folders have playlist_episodes.txt, where the
+    names are the titles with the characters that can't be in a file name removed, and
+    rename_map.json says how long ones were shortened.
+    """
+    links: dict[str, str] = {}
+    names = read_saved_json(folder / EXTRAS_FOLDER / "filenames.json")
+    for video_id in _video_ids_in_order(folder):
+        if names.get(video_id) in titles:
+            links[names[video_id]] = f"https://www.youtube.com/watch?v={video_id}"
+    old = folder / "playlist_episodes.txt"
+    if old.is_file():
+        renamed = read_saved_json(folder / "rename_map.json").get("original_to_new", {})
+        for line in old.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^\s*\d+\.\s*(.+?)\s*\|\s*(https?://\S+)\s*$", line)
+            if not match:
+                continue
+            name = safe_name(match.group(1))
+            name = renamed.get(name, name)
+            link = watch_url(match.group(2))
+            if name in titles and link:
+                links.setdefault(name, link)
+    return links
 
 
 def find_lessons(folder: Path) -> tuple[list[Lesson], list[str]]:
@@ -136,6 +175,16 @@ def make_batches(
     return batches
 
 
+def folder_language(folder: Path, language: str | None) -> str:
+    """LingQ's language code for a folder: the one given, else the one it was downloaded in."""
+    saved = read_saved_json(folder / EXTRAS_FOLDER / "folder.json").get("language")
+    record = read_saved_json(folder / EXTRAS_FOLDER / UPLOAD_FILE).get("language")
+    code = language or record or saved
+    if not code:
+        raise WorkflowError("Cannot tell the folder's language; pass --language.")
+    return lingq_language(str(code))
+
+
 def make_plan(
     folder: Path,
     *,
@@ -148,11 +197,7 @@ def make_plan(
     """Work out what to upload, and return it with the record of earlier uploads."""
     lessons, notes = find_lessons(folder)
     record = read_saved_json(folder / EXTRAS_FOLDER / UPLOAD_FILE)
-    saved_language = read_saved_json(folder / EXTRAS_FOLDER / "folder.json").get("language")
-    code = language or record.get("language") or saved_language
-    if not code:
-        raise WorkflowError("Cannot tell the folder's language; pass --language.")
-    code = lingq_language(str(code))
+    code = folder_language(folder, language)
     saved_course = record.get("course")
     if title and saved_course and not course:
         raise WorkflowError(
@@ -183,6 +228,7 @@ def make_plan(
             todo.append((position, lesson))
     remaining = max(len(todo) - limit, 0) if limit else 0
     todo = todo[:limit] if limit else todo
+    links = find_links(folder, {lesson.title for lesson in lessons})
     plan = Plan(
         language=code,
         course_id=course_id,
@@ -191,6 +237,7 @@ def make_plan(
         already_uploaded=len(lessons) - len(todo) - remaining,
         remaining=remaining,
         skipped=notes,
+        links=links,
     )
     return plan, record
 
@@ -271,6 +318,124 @@ def find_api_key(from_settings: str | None) -> str:
             "'api_key = ...' under [lingq] in config.ini."
         )
     return key
+
+
+def _api_error(exc: error.HTTPError) -> WorkflowError:
+    """An HTTP error from LingQ as a message."""
+    if exc.code in (401, 403):
+        return WorkflowError(
+            f"LingQ refused the API key (HTTP {exc.code}). Check {API_KEY_VARIABLE}."
+        )
+    detail = _readable(exc.read().decode("utf-8", errors="replace"))
+    return WorkflowError(f"LingQ answered HTTP {exc.code}: {detail}")
+
+
+def _get(key: str, path: str) -> dict[str, Any]:
+    """Read one page of LingQ's answer to a GET request."""
+    req = request.Request(
+        f"{base_url()}{path}",
+        headers={
+            "Authorization": f"Token {key}",
+            "Accept": "application/json",
+            "User-Agent": "immersion-extract",
+        },
+    )
+    try:
+        with request.urlopen(req, timeout=60) as response:  # noqa: S310
+            value = json.loads(response.read().decode("utf-8", errors="replace"))
+    except error.HTTPError as exc:
+        raise _api_error(exc) from exc
+    except (error.URLError, TimeoutError, OSError) as exc:
+        raise WorkflowError(f"Could not reach LingQ: {getattr(exc, 'reason', exc)}") from exc
+    except ValueError as exc:
+        raise WorkflowError("LingQ's reply was not understood") from exc
+    if not isinstance(value, dict):
+        raise WorkflowError("LingQ's reply was not understood")
+    return value
+
+
+def _patch(key: str, path: str, body: dict[str, Any]) -> None:
+    """Change something on LingQ with a PATCH request."""
+    req = request.Request(
+        f"{base_url()}{path}",
+        data=json.dumps(body).encode(),
+        method="PATCH",
+        headers={
+            "Authorization": f"Token {key}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "User-Agent": "immersion-extract",
+        },
+    )
+    try:
+        with request.urlopen(req, timeout=60) as response:  # noqa: S310
+            response.read()
+    except error.HTTPError as exc:
+        raise _api_error(exc) from exc
+    except (error.URLError, TimeoutError, OSError) as exc:
+        raise WorkflowError(f"Could not reach LingQ: {getattr(exc, 'reason', exc)}") from exc
+
+
+def list_lessons(key: str, language: str, course_id: int) -> list[tuple[int, str]]:
+    """The lessons of a course as (id, title)."""
+    lessons: list[tuple[int, str]] = []
+    for page in range(1, MAX_COURSE_PAGES + 1):
+        reply = _get(
+            key,
+            f"/api/v3/{parse.quote(language)}/collections/{course_id}/lessons/"
+            f"?page={page}&page_size=100&sortBy=pos",
+        )
+        for item in reply.get("results") or []:
+            if isinstance(item, dict) and isinstance(item.get("id"), int):
+                lessons.append((item["id"], str(item.get("title") or "")))
+        if not reply.get("next"):
+            break
+    return lessons
+
+
+def list_courses(key: str, language: str, search: str | None = None) -> list[tuple[int, str]]:
+    """Your courses in a language as (id, title), most recently used first.
+
+    A search word keeps the courses whose title contains it, ignoring capitals.
+    """
+    courses: list[tuple[int, str]] = []
+    for page in range(1, MAX_COURSE_PAGES + 1):
+        reply = _get(
+            key,
+            f"/api/v3/{parse.quote(language)}/collections/my/"
+            f"?page={page}&page_size=100&sort=recentUsed",
+        )
+        for item in reply.get("results") or []:
+            if isinstance(item, dict) and isinstance(item.get("id"), int):
+                courses.append((item["id"], str(item.get("title") or "")))
+        if not reply.get("next"):
+            break
+    if search:
+        courses = [c for c in courses if search.casefold() in c[1].casefold()]
+    return courses
+
+
+def resolve_course(value: str, key: str | None, language: str) -> int:
+    """A course ID from a number, or from a course's title (looked up on LingQ)."""
+    if value.strip().isdigit():
+        return int(value)
+    if not key:
+        raise WorkflowError(
+            f"Looking up the course {value!r} by name needs the API key; "
+            f"set {API_KEY_VARIABLE} or give the course's number."
+        )
+    matches = list_courses(key, language, value)
+    exact = [c for c in matches if c[1].casefold() == value.strip().casefold()]
+    matches = exact or matches
+    if not matches:
+        raise WorkflowError(
+            f"No {language} course has {value!r} in its title. "
+            "List them with the courses command."
+        )
+    if len(matches) > 1:
+        listing = "\n".join(f"  {course_id}  {title}" for course_id, title in matches[:10])
+        raise WorkflowError(f"More than one course matches {value!r}; use its number:\n{listing}")
+    return matches[0][0]
 
 
 def _readable(text: str) -> str:
@@ -373,6 +538,75 @@ def _outcomes(reply: dict[str, Any], batch: list[tuple[int, Lesson]]) -> list[st
     return results
 
 
+def pending_links(plan: Plan, record: dict[str, Any], course_id: int | None) -> list[str]:
+    """Lessons that have a YouTube link to add: the ones about to be uploaded, and any sent
+    earlier to the same course without it."""
+    titles = {lesson.title for batch in plan.batches for _, lesson in batch}
+    titles |= {t for t, c in record.get("lessons", {}).items() if course_id and c == course_id}
+    linked = record.get("linked", {})
+    return sorted(
+        t for t in titles if t in plan.links and (course_id is None or linked.get(t) != course_id)
+    )
+
+
+def set_link(key: str, language: str, lesson_id: int, link: str) -> None:
+    """Put the YouTube video on a lesson and check that LingQ kept it.
+
+    LingQ can accept an update and then lose it (a lesson is still being processed just after
+    it is imported), so the lesson is read back, and the update is tried again if it is not
+    there. `video` is what makes LingQ attach the video; the other two say where it is from.
+    """
+    path = f"/api/v3/{parse.quote(language)}/lessons/{lesson_id}/"
+    body = {"originalUrl": link, "external_type": "youtube", "video": link}
+    for wait in LINK_WAITS:
+        time.sleep(wait)
+        _patch(key, path, body)
+        if _get(key, path).get("videoUrl") == link:
+            return
+    raise WorkflowError("LingQ did not keep the link")
+
+
+def _add_links(
+    key: str, plan: Plan, record: dict[str, Any], record_file: Path, course_id: int
+) -> int:
+    """Put each lesson's YouTube link on it in LingQ; return how many could not be set.
+
+    LingQ's import has no place for a link, so each lesson is found in the course by its title
+    and updated. A lesson that is already linked is not touched again.
+    """
+    pending = pending_links(plan, record, course_id)
+    if not pending:
+        return 0
+    print(f"Adding YouTube links to {len(pending)} lessons", flush=True)
+    try:
+        found = list_lessons(key, plan.language, course_id)
+    except WorkflowError as exc:
+        print(f"  LINKS NOT ADDED: could not read the course's lessons: {exc}", flush=True)
+        return len(pending)
+    by_title: dict[str, list[int]] = {}
+    for lesson_id, title in found:
+        by_title.setdefault(title, []).append(lesson_id)
+    linked = dict(record.get("linked", {}))
+    failed = 0
+    for title in pending:
+        ids = by_title.get(title, [])
+        if len(ids) != 1:
+            why = "not found in the course" if not ids else "more than one lesson has this title"
+            print(f"  LINK NOT ADDED: {title}: {why}", flush=True)
+            failed += 1
+            continue
+        try:
+            set_link(key, plan.language, ids[0], plan.links[title])
+        except WorkflowError as exc:
+            print(f"  LINK NOT ADDED: {title}: {exc}", flush=True)
+            failed += 1
+            continue
+        linked[title] = course_id
+        record = record | {"linked": linked}
+        write_json(record_file, record)
+    return failed
+
+
 def run_upload(folder: Path, plan: Plan, record: dict[str, Any], key: str) -> int:
     """Send the planned batches, recording each lesson as it is accepted; return exit status."""
     record_file = folder / EXTRAS_FOLDER / UPLOAD_FILE
@@ -404,4 +638,6 @@ def run_upload(folder: Path, plan: Plan, record: dict[str, Any], key: str) -> in
                 print(f"  NOT UPLOADED: {lesson.title}: {problem}", flush=True)
         record["lessons"] = lessons
         write_json(record_file, record)
+    if course_id is not None and plan.links:
+        failed += _add_links(key, plan, record, record_file, course_id)
     return 1 if failed else 0

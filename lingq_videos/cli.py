@@ -20,7 +20,18 @@ from .settings import (
     load_settings,
 )
 from .tools import ensure_tools
-from .upload import DEFAULT_REQUEST_MB, MIB, find_api_key, make_plan, run_upload
+from .upload import (
+    DEFAULT_REQUEST_MB,
+    MIB,
+    find_api_key,
+    folder_language,
+    lingq_language,
+    list_courses,
+    make_plan,
+    pending_links,
+    resolve_course,
+    run_upload,
+)
 
 
 # The folder holding config.ini and youtube_urls.txt.
@@ -40,7 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=os.environ.get("LINGQ_VIDEOS_COMMAND", "python3 -m lingq_videos"),
         description="YouTube → MP3 + timed SRT for LingQ (audio only, no video download). "
-        "Run '... upload --help' for the command that sends a finished bulk folder to LingQ.",
+        "Run '... upload --help' for the command that sends a finished bulk folder to LingQ, "
+        "and '... courses' to list your LingQ courses and their numbers.",
     )
     parser.add_argument(
         "urls",
@@ -164,10 +176,9 @@ def build_upload_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--course",
-        type=int,
-        metavar="ID",
-        help="Add the lessons to this existing course (the number in its LingQ address) "
-        "instead of making a new one",
+        metavar="ID_OR_NAME",
+        help="Add the lessons to this existing course instead of making a new one: its number "
+        "(in its LingQ address, or from the courses command) or its title",
     )
     parser.add_argument(
         "--title",
@@ -214,7 +225,7 @@ def upload_command(argv: list[str]) -> int:
     """Run the upload command."""
     args = build_upload_parser().parse_args(argv)
     try:
-        if args.course is not None and args.title:
+        if args.course and args.title:
             raise WorkflowError("--title names a new course; it can't be used with --course")
         settings = load_settings(PROJECT_DIR / CONFIG_FILENAME)
         folder = args.folder.expanduser()
@@ -224,10 +235,20 @@ def upload_command(argv: list[str]) -> int:
             raise WorkflowError(f"Folder not found: {args.folder}")
         limit = args.limit if args.limit is not None else settings.upload_limit
         megabytes = args.request_mb if args.request_mb is not None else settings.upload_request_mb
+        course = None
+        if args.course is not None:
+            if args.course.strip().isdigit():
+                course = int(args.course)
+            else:  # a title: look the number up
+                language = folder_language(folder.resolve(), args.language)
+                course = resolve_course(
+                    args.course, find_api_key(settings.lingq_api_key), language
+                )
+                print(f"Course {args.course!r} is number {course}")
         plan, record = make_plan(
             folder.resolve(),
             language=args.language,
-            course=args.course,
+            course=course,
             title=args.title,
             limit=limit if limit and limit > 0 else None,
             request_bytes=int((megabytes or DEFAULT_REQUEST_MB) * MIB),
@@ -243,6 +264,17 @@ def upload_command(argv: list[str]) -> int:
             print(f"  {plan.remaining} more left for the next run (limit)")
         for note in plan.skipped:
             print(f"  Note: {note}")
+        links = pending_links(plan, record, plan.course_id)
+        if links:
+            print(f"  YouTube links to add to {len(links)} lessons")
+        missing = [
+            lesson.title
+            for batch in plan.batches
+            for _, lesson in batch
+            if lesson.title not in plan.links
+        ]
+        if missing:
+            print(f"  No YouTube link found for {len(missing)} of the lessons to upload")
         if args.dry_run:
             for number, batch in enumerate(plan.batches, 1):
                 total = sum(lesson.size for _, lesson in batch) / MIB
@@ -251,7 +283,7 @@ def upload_command(argv: list[str]) -> int:
                     print(f"    {position:>3}. {lesson.title}  ({lesson.size / MIB:.1f} MB)")
             print("Dry run: nothing was sent.")
             return 0
-        if not count:
+        if not count and not links:
             print("Nothing to upload.")
             return 0
         key = find_api_key(settings.lingq_api_key)
@@ -266,11 +298,49 @@ def upload_command(argv: list[str]) -> int:
         return 130
 
 
+def courses_command(argv: list[str]) -> int:
+    """List your LingQ courses with their numbers."""
+    command = os.environ.get("LINGQ_VIDEOS_COMMAND", "python3 -m lingq_videos")
+    parser = argparse.ArgumentParser(
+        prog=f"{command} courses",
+        description="List your LingQ courses and their numbers, for the upload command's "
+        "--course. The API key comes from LINGQ_API_KEY or [lingq] in config.ini.",
+    )
+    parser.add_argument("search", nargs="?", help="Only courses whose title contains this")
+    parser.add_argument(
+        "--language",
+        "-l",
+        type=_language_argument,
+        metavar="CODE",
+        help=f"LingQ language code (default: the language setting in {CONFIG_FILENAME})",
+    )
+    args = parser.parse_args(argv)
+    try:
+        settings = load_settings(PROJECT_DIR / CONFIG_FILENAME)
+        language = args.language or settings.language
+        if not language:
+            raise WorkflowError(
+                f"No language set. Pass --language es, or set 'language' in {CONFIG_FILENAME}."
+            )
+        language = lingq_language(language)
+        courses = list_courses(find_api_key(settings.lingq_api_key), language, args.search)
+        for course_id, title in courses:
+            print(f"{course_id}  {title}")
+        found = "No" if not courses else str(len(courses))
+        print(f"{found} {language} course{'' if len(courses) == 1 else 's'} found.")
+        return 0
+    except WorkflowError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Run the command line: a single playlist or a file of video URLs, or the upload command."""
+    """Run the command line: a playlist or file of video URLs, or the upload or courses command."""
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "upload":
         return upload_command(argv[1:])
+    if argv and argv[0] == "courses":
+        return courses_command(argv[1:])
     args = build_parser().parse_args(argv)
     try:
         ensure_tools()

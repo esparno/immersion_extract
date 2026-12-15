@@ -1,10 +1,12 @@
 """Tests for uploading a bulk folder to LingQ, against a local stand-in for LingQ."""
 
 import json
+import re
 import subprocess
 import threading
 import time
 import unittest
+from urllib import parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -35,6 +37,19 @@ class FakeLingQ:
 
     def __init__(self):
         self.requests = []
+        self.gets = []  # (path, Authorization) of each GET
+        self.courses = [
+            (3005692, "test upload course"),
+            (3005055, "El Colmex: conocimiento, ciencia y cultura"),
+            (3005710, "Venezuela. Revolución bolivariana"),
+            (2954961, "Quick Imports"),
+            (2954962, "Quick Imports 2"),
+        ]
+        self.page_size = 2  # the stand-in pages its lists, whatever size is asked for
+        self.lessons = []  # what has been imported: {"id", "course", "title", "patch"}
+        self.patch_status = 200
+        self.patches = []  # (lesson id, body) of each update request
+        self.lose_updates = 0  # how many updates to accept and then forget
         self.status = 200
         self.failing = {}  # lesson title: the error LingQ reports for it
         self.error_body = b'{"detail": "no"}'
@@ -46,6 +61,57 @@ class FakeLingQ:
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                owner.gets.append((self.path, self.headers.get("Authorization")))
+                if owner.status != 200:
+                    self.send_response(owner.status)
+                    self.end_headers()
+                    return
+                split = parse.urlsplit(self.path)
+                detail = re.fullmatch(r"/api/v3/[^/]+/lessons/(\d+)/", split.path)
+                if detail:  # one lesson, as the update has left it
+                    merged = {}
+                    for lesson_id, body, _ in owner.patches:
+                        if lesson_id == int(detail[1]) and not body.get("_lost"):
+                            merged |= body
+                    reply = {"id": int(detail[1]), "originalUrl": merged.get("originalUrl"),
+                             "videoUrl": merged.get("video")}
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(reply).encode())
+                    return
+                query = parse.parse_qs(split.query)
+                page = int(query.get("page", ["1"])[0])
+                start = (page - 1) * owner.page_size
+                lesson_list = re.search(r"/collections/(\d+)/lessons/", split.path)
+                if lesson_list:
+                    mine = [x for x in owner.lessons if x["course"] == int(lesson_list[1])]
+                    rows = [(x["id"], x["title"]) for x in mine]
+                else:
+                    rows = owner.courses
+                shown = rows[start : start + owner.page_size]
+                reply = {
+                    "count": len(rows),
+                    "next": "more" if start + owner.page_size < len(rows) else None,
+                    "results": [{"id": i, "title": t, "imageUrl": None} for i, t in shown],
+                }
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(reply).encode())
+
+            def do_PATCH(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                lesson_id = int(re.search(r"/lessons/(\d+)/", self.path)[1])
+                if owner.lose_updates > 0:
+                    owner.lose_updates -= 1
+                    body = body | {"_lost": True}
+                owner.patches.append((lesson_id, body, self.headers.get("Authorization")))
+                self.send_response(owner.patch_status)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
             def do_POST(self):
                 with owner.lock:
                     owner.in_flight += 1
@@ -80,6 +146,17 @@ class FakeLingQ:
                     if item["title"] in owner.failing:
                         lesson |= {"status": "error", "error": owner.failing[item["title"]]}
                     lessons.append(lesson)
+                for lesson in lessons:
+                    if lesson["status"] != "error":
+                        owner.lessons.append(
+                            {
+                                "id": 48000000 + len(owner.lessons),
+                                "course": owner.course_id
+                                if "collection_title" in fields
+                                else int(fields["collection"]),
+                                "title": lesson["title"],
+                            }
+                        )
                 reply = json.dumps({"collection": owner.course_id, "lessons": lessons})
                 with owner.lock:
                     owner.in_flight -= 1
@@ -288,6 +365,280 @@ class UploadTests(UploadTestCase):
         self.assertIn("2 lessons to upload to a new course, 'Mi Lista'", result.stdout)
         self.assertIn("1. Uno", result.stdout)
         self.assertIn("Dry run: nothing was sent", result.stdout)
+
+
+class CoursesTests(UploadTestCase):
+    def courses(self, *args, expect=0):
+        result = subprocess.run(
+            [*self.command, "courses", *map(str, args)],
+            capture_output=True,
+            text=True,
+            cwd=self.script_dir,
+            env=self.env,
+        )
+        self.assertEqual(result.returncode, expect, f"{result.stdout}\n{result.stderr}")
+        self.assertNotIn(KEY, result.stdout + result.stderr)
+        return result
+
+    def test_every_course_is_listed_with_its_number_across_pages(self):
+        result = self.courses("--language", "es")
+
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0], "3005692  test upload course")
+        self.assertEqual(len(lines), 6)  # five courses and the count
+        self.assertIn("5 es courses found.", lines[-1])
+        self.assertEqual(len(self.lingq.gets), 3)  # three pages of two
+        self.assertTrue(all(auth == f"Token {KEY}" for _, auth in self.lingq.gets))
+        self.assertIn("/api/v3/es/collections/my/", self.lingq.gets[0][0])
+
+    def test_a_search_word_keeps_matching_titles_ignoring_capitals(self):
+        result = self.courses("QUICK", "--language", "es")
+
+        self.assertEqual(
+            result.stdout.splitlines(),
+            ["2954961  Quick Imports", "2954962  Quick Imports 2", "2 es courses found."],
+        )
+
+    def test_nothing_found_is_said_plainly(self):
+        result = self.courses("zzz", "-l", "es")
+
+        self.assertEqual(result.stdout.strip(), "No es courses found.")
+
+    def test_the_language_comes_from_config_ini_when_not_given(self):
+        self.courses()
+
+        self.assertIn("/api/v3/ko/collections/my/", self.lingq.gets[0][0])  # tests use ko
+
+    def test_a_missing_key_or_a_refused_one_is_explained(self):
+        self.lingq.status = 401
+        result = self.courses("-l", "es", expect=2)
+        self.assertIn("refused the API key", result.stderr)
+
+        del self.env["LINGQ_API_KEY"]
+        result = self.courses("-l", "es", expect=2)
+        self.assertIn("LINGQ_API_KEY", result.stderr)
+
+    def test_a_course_can_be_given_to_upload_by_its_title(self):
+        self.make_folder(["Uno"])
+
+        result = self.upload(self.folder, "--course", "test upload course")
+
+        self.assertIn("is number 3005692", result.stdout)
+        self.assertEqual(self.lingq.requests[0]["fields"]["collection"], "3005692")
+
+    def test_a_title_that_is_part_of_one_course_is_enough(self):
+        self.make_folder(["Uno"])
+
+        self.upload(self.folder, "--course", "venezuela")
+
+        self.assertEqual(self.lingq.requests[0]["fields"]["collection"], "3005710")
+
+    def test_an_exact_title_wins_over_longer_matches(self):
+        self.make_folder(["Uno"])
+
+        self.upload(self.folder, "--course", "quick imports")
+
+        self.assertEqual(self.lingq.requests[0]["fields"]["collection"], "2954961")
+
+    def test_a_title_that_matches_several_courses_lists_them(self):
+        self.make_folder(["Uno"])
+        self.lingq.courses.append((1, "Quick Notes"))
+
+        result = self.upload(self.folder, "--course", "quick", expect=2)
+
+        self.assertIn("More than one course matches", result.stderr)
+        self.assertIn("2954961  Quick Imports", result.stderr)
+        self.assertEqual(self.lingq.requests, [])
+
+    def test_a_title_that_matches_nothing_is_an_error_and_sends_nothing(self):
+        self.make_folder(["Uno"])
+
+        result = self.upload(self.folder, "--course", "nonexistent", expect=2)
+
+        self.assertIn("No es course", result.stderr)
+        self.assertIn("courses command", result.stderr)
+        self.assertEqual(self.lingq.requests, [])
+
+    def test_a_number_is_used_without_looking_anything_up(self):
+        self.make_folder(["Uno"])
+
+        self.upload(self.folder, "--course", "4242")
+
+        self.assertFalse([g for g in self.lingq.gets if "/collections/my/" in g[0]])
+        self.assertEqual(self.lingq.requests[0]["fields"]["collection"], "4242")
+
+
+class VideoLinkTests(UploadTestCase):
+    def link_of(self, title):
+        """The link LingQ was asked to put on the lesson with this title, or None."""
+        ids = {x["id"]: x["title"] for x in self.lingq.lessons}
+        found = [body for lesson_id, body, _ in self.lingq.patches if ids[lesson_id] == title]
+        self.assertLessEqual(len(found), 1, f"{title} was updated more than once")
+        return found[0] if found else None
+
+    def test_each_uploaded_lesson_gets_its_own_youtube_link(self):
+        self.make_folder(["Uno", "Dos", "Tres"])  # more lessons than the stand-in's page size
+
+        result = self.upload(self.folder)
+
+        for index, title in enumerate(["Uno", "Dos", "Tres"]):
+            self.assertEqual(
+                self.link_of(title),
+                {
+                    "originalUrl": f"https://www.youtube.com/watch?v=vid{index:03d}",
+                    "external_type": "youtube",
+                    "video": f"https://www.youtube.com/watch?v=vid{index:03d}",
+                },
+            )
+        self.assertTrue(all(auth == f"Token {KEY}" for _, _, auth in self.lingq.patches))
+        self.assertIn("Adding YouTube links to 3 lessons", result.stdout)
+        self.assertEqual(set(self.record()["linked"]), {"Uno", "Dos", "Tres"})
+
+    def test_a_lesson_that_already_has_its_link_is_not_updated_again(self):
+        self.make_folder(["Uno", "Dos"])
+        self.upload(self.folder)
+
+        result = self.upload(self.folder)
+
+        self.assertEqual(len(self.lingq.patches), 2)
+        self.assertIn("Nothing to upload", result.stdout)
+
+    def test_a_link_that_fails_leaves_the_lesson_uploaded_and_is_retried_alone(self):
+        self.make_folder(["Uno", "Dos"])
+        self.lingq.patch_status = 500
+
+        result = self.upload(self.folder, expect=1)
+
+        self.assertIn("LINK NOT ADDED: Uno", result.stdout)
+        self.assertEqual(set(self.record()["lessons"]), {"Uno", "Dos"})
+        self.assertEqual(self.record().get("linked", {}), {})
+        self.lingq.patch_status = 200
+        self.lingq.patches.clear()
+
+        self.upload(self.folder)
+
+        self.assertEqual(len(self.lingq.requests), 1)  # no second import
+        self.assertEqual(len(self.lingq.patches), 2)
+
+    def test_lessons_uploaded_without_links_get_them_on_a_later_run(self):
+        self.make_folder(["Uno", "Dos"])
+        episodes = (self.folder / "episodes.txt").read_text(encoding="utf-8")
+        (self.folder / "episodes.txt").unlink()
+        self.upload(self.folder)
+        self.assertEqual(self.lingq.patches, [])
+        (self.folder / "episodes.txt").write_text(episodes, encoding="utf-8")
+
+        self.upload(self.folder)
+
+        self.assertEqual(len(self.lingq.requests), 1)
+        self.assertEqual(len(self.lingq.patches), 2)
+
+    def test_lessons_with_no_link_are_uploaded_anyway_and_counted(self):
+        self.make_folder(["Uno", "Dos"])
+        (self.folder / "episodes.txt").unlink()
+
+        result = self.upload(self.folder)
+
+        self.assertEqual(self.lingq.patches, [])
+        self.assertIn("No YouTube link found for 2 of the lessons", result.stdout)
+        self.assertEqual(sorted(self.titles(self.lingq.requests[0])), ["Dos", "Uno"])
+
+    def test_the_link_is_the_plain_watch_address_of_the_video(self):
+        self.make_folder(["Uno"])
+        (self.folder / "episodes.txt").write_text(
+            "Title: Uno\nURL: https://www.youtube.com/watch?v=vid000&list=PLX&index=3\n",
+            encoding="utf-8",
+        )
+
+        self.upload(self.folder)
+
+        self.assertEqual(
+            self.link_of("Uno")["originalUrl"], "https://www.youtube.com/watch?v=vid000"
+        )
+
+    def test_an_update_that_lingq_forgets_is_sent_again_until_it_is_kept(self):
+        self.make_folder(["Uno"])
+        self.lingq.lose_updates = 2
+
+        self.upload(self.folder)
+
+        self.assertEqual(len(self.lingq.patches), 3)
+        self.assertEqual(set(self.record()["linked"]), {"Uno"})
+
+    def test_a_link_that_is_never_kept_is_reported_and_not_recorded(self):
+        self.make_folder(["Uno"])
+        self.lingq.lose_updates = 99
+
+        result = self.upload(self.folder, expect=1)
+
+        self.assertIn("LINK NOT ADDED: Uno: LingQ did not keep the link", result.stdout)
+        self.assertEqual(len(self.lingq.patches), 4)
+        self.assertEqual(self.record().get("linked", {}), {})
+
+    def test_a_title_used_twice_in_the_course_is_not_guessed(self):
+        self.make_folder(["Uno", "Dos"])
+        self.lingq.lessons.append({"id": 1, "course": COURSE_ID, "title": "Uno"})
+
+        result = self.upload(self.folder, expect=1)
+
+        self.assertIn("LINK NOT ADDED: Uno: more than one lesson has this title", result.stdout)
+        self.assertIsNone(self.link_of("Uno"))
+        self.assertIsNotNone(self.link_of("Dos"))
+
+    def test_links_go_to_the_lessons_of_a_chosen_course(self):
+        self.make_folder(["Uno"])
+
+        self.upload(self.folder, "--course", 4242)
+
+        self.assertEqual(self.lingq.lessons[0]["course"], 4242)
+        self.assertEqual(len(self.lingq.patches), 1)
+
+    def test_a_dry_run_reports_the_links_without_sending_anything(self):
+        self.make_folder(["Uno", "Dos"])
+
+        result = self.upload(self.folder, "--dry-run")
+
+        self.assertIn("YouTube links to add to 2 lessons", result.stdout)
+        self.assertEqual(self.lingq.patches, [])
+        self.assertEqual(self.lingq.gets, [])
+
+    def test_a_folder_from_an_older_version_gets_links_from_its_own_list(self):
+        titles = [
+            "Agua el recurso estratégico del siglo XXI",
+            "Archivo General. Congresos feministas",
+        ]
+        folder = self.make_folder(titles)
+        (folder / "episodes.txt").unlink()
+        (folder / "Extras" / "filenames.json").unlink()
+        (folder / "playlist_episodes.txt").write_text(
+            "Playlist: X.\n\nEpisode title | YouTube URL\n\n"
+            "049. Agua: el recurso estratégico del siglo XXI | "
+            "https://www.youtube.com/watch?v=sSNwTXZXEO8\n"
+            "050. Archivo General de los Feminismos en México. Congresos feministas | "
+            "https://youtu.be/AbCdEfGhIjK\n",
+            encoding="utf-8",
+        )
+        (folder / "rename_map.json").write_text(
+            json.dumps(
+                {
+                    "original_to_new": {
+                        "Archivo General de los Feminismos en México. Congresos feministas": (
+                            titles[1]
+                        )
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        self.upload(folder)
+
+        self.assertEqual(
+            self.link_of(titles[0])["originalUrl"], "https://www.youtube.com/watch?v=sSNwTXZXEO8"
+        )
+        self.assertEqual(
+            self.link_of(titles[1])["originalUrl"], "https://www.youtube.com/watch?v=AbCdEfGhIjK"
+        )
 
 
 class UploadPacingTests(UploadTestCase):
