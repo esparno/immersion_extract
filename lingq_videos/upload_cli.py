@@ -144,7 +144,7 @@ def upload_command(argv: list[str]) -> int:
             print("Dry run: nothing was sent.")
             return 0
         result = upload.run_upload(key, target, lessons, request_bytes=request_bytes, limit=limit)
-        upload.print_summary(result)
+        upload.print_summary(result, target)
         return 1 if result.has_problems else 0
     except WorkflowError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

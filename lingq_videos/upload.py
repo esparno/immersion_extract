@@ -9,6 +9,7 @@ again next time. The requests themselves are in lingq_api.py.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,9 @@ MAX_AUDIO_BYTES = 200 * MIB  # LingQ's import page refuses audio files larger th
 # so requests are kept a little under that.
 DEFAULT_REQUEST_MB = 195
 MAX_COURSE_TITLE_BYTES = naming.MAX_NAME_BYTES  # a guess: LingQ limits lesson titles to 60
+ALREADY_THERE = "already in the course"  # why a lesson isn't sent when the course has it
+LIBRARY_POLL_SECONDS = 5.0  # how often to look at the library listing while waiting for it
+LIBRARY_WAIT_SECONDS = 30.0  # how long to wait for it to show a new title before nudging it
 
 
 @dataclass(frozen=True)
@@ -102,12 +106,19 @@ class Result:
     skipped: list[tuple[str, str]] = field(default_factory=list)  # (title, why)
     failed: list[tuple[str, str]] = field(default_factory=list)  # (title, why)
     notes: list[str] = field(default_factory=list)  # what LingQ changed in what it was sent
+    split_lessons: int = 0  # lessons LingQ split into parts
+    extra_parts: int = 0  # the lessons that made beyond the ones sent
     left_for_later: int = 0
 
     @property
+    def left_out(self) -> list[tuple[str, str]]:
+        """Lessons not sent for a reason that is a problem (not just "already in the course")."""
+        return [(title, why) for title, why in self.skipped if why != ALREADY_THERE]
+
+    @property
     def has_problems(self) -> bool:
-        """True if some lesson or link could not be done (skipped lessons are not problems)."""
-        return bool(self.failed)
+        """True if a lesson or a video could not be done."""
+        return bool(self.failed or self.left_out)
 
 
 def lingq_language(folder_language: str) -> str:
@@ -281,6 +292,15 @@ def group_into_requests(lessons: list[PlacedLesson], max_bytes: int) -> list[lis
     return requests
 
 
+def same_title(first: str, second: str) -> bool:
+    """True if two titles read the same: spacing and accent form (NFC or NFD) don't count."""
+
+    def tidy(text: str) -> str:
+        return " ".join(unicodedata.normalize("NFC", text).split())
+
+    return tidy(first) == tidy(second)
+
+
 def is_split_part(course_title: str, title: str) -> bool:
     """True if LingQ named a lesson "N: title", as it does for each part of a lesson it splits."""
     return re.fullmatch(rf"\d+: {re.escape(title)}", course_title) is not None
@@ -346,7 +366,7 @@ def make_plan(
             lesson = with_video_id(lesson)
             exact, parts = _lessons_named(in_course, lesson.title)
         if exact or parts:
-            plan.skipped.append((lesson.title, "already in the course"))
+            plan.skipped.append((lesson.title, ALREADY_THERE))
             if lesson.link and (missing := _missing_link(lesson, exact, parts)):
                 plan.missing_link.append(missing)
         elif lesson.size > request_bytes:
@@ -369,15 +389,16 @@ def make_plan(
 def reply_outcomes(reply: dict[str, Any], sent: list[PlacedLesson]) -> list[Outcome]:
     """What LingQ did with each lesson sent: refused or accepted, and its number if accepted.
 
-    A reply entry is matched to the lesson sent with the same position. When the entries
-    carry no positions, the order is used if the counts agree, and then the title.
+    A reply entry carries the lesson's number within the request (1 for the first lesson
+    sent, 2 for the second, and so on), which is how it is matched. When the entries carry no
+    numbers, the order is used if the counts agree, and then the title.
     """
     returned = [i for i in reply.get("lessons") or [] if isinstance(i, dict)]
     by_position = {i["pos"]: i for i in returned if isinstance(i.get("pos"), int)}
     by_title = {str(i.get("title")): i for i in returned}
     outcomes = []
-    for index, (position, lesson) in enumerate(sent):
-        item = by_position.get(position)
+    for index, (_, lesson) in enumerate(sent):
+        item = by_position.get(index + 1)
         if item is None and len(returned) == len(sent):
             item = returned[index]
         if item is None:
@@ -394,7 +415,7 @@ def reply_outcomes(reply: dict[str, Any], sent: list[PlacedLesson]) -> list[Outc
 
 def _send_request(key: str, target: Target, sent: list[PlacedLesson]) -> dict[str, Any]:
     """Send one import request; a request that is too large gets advice on what to change."""
-    lessons = [(pos, lesson.title, lesson.audio, lesson.subtitles) for pos, lesson in sent]
+    lessons = [(lesson.title, lesson.audio, lesson.subtitles) for _, lesson in sent]
     try:
         return lingq_api.send_import(key, target.language, target.course_id, target.title, lessons)
     except RequestTooLargeError as exc:
@@ -405,22 +426,93 @@ def _send_request(key: str, target: Target, sent: list[PlacedLesson]) -> dict[st
 
 
 def _note_changes(
+    key: str,
+    target: Target,
     lesson: Lesson,
     lesson_id: int | None,
     by_id: dict[int, CourseLesson],
     parts: list[CourseLesson],
     result: Result,
-) -> None:
-    """Say so when LingQ split a lesson, or gave it a title other than the one we sent."""
+) -> tuple[int, str] | None:
+    """Note when LingQ split a lesson; rename a lesson LingQ gave another title back.
+
+    The parts of a split lesson keep the names LingQ gave them ("1: Title", "2: Title").
+    Returns the lesson's number and title if it was renamed.
+    """
     got = by_id.get(lesson_id) if lesson_id is not None else None
     if parts and (got is None or is_split_part(got.title, lesson.title)):
-        text = f"LingQ split {lesson.title!r} into {len(parts)} lessons"
-    elif got is not None and got.title != lesson.title:
-        text = f"LingQ titled the lesson for {lesson.title!r} as {got.title!r}"
-    else:
-        return
-    print(f"  Note: {text}", flush=True)
+        result.split_lessons += 1
+        result.extra_parts += len(parts) - 1
+        result.notes.append(f"LingQ split {lesson.title!r} into {len(parts)} lessons")
+        return None
+    if got is None or lesson_id is None or same_title(got.title, lesson.title):
+        return None
+    text = f"LingQ titled the lesson for {lesson.title!r} as {got.title!r}"
+    renamed = None
+    try:
+        lingq_api.set_lesson_title(key, target.language, lesson_id, lesson.title)
+        text += f"; renamed it to {lesson.title!r}"
+        renamed = (lesson_id, lesson.title)
+    except WorkflowError as exc:
+        text += f"; could not rename it: {exc}"
     result.notes.append(text)
+    return renamed
+
+
+def _stale_in_library(key: str, language: str, expected: dict[int, str]) -> dict[int, str]:
+    """The lessons whose title in LingQ's library listing is not the expected one."""
+    shown = lingq_api.library_titles(key, language, set(expected))
+    return {i: t for i, t in expected.items() if i in shown and not same_title(shown[i], t)}
+
+
+def _wait_for_library(key: str, language: str, expected: dict[int, str]) -> dict[int, str]:
+    """Wait for the library listing to show the expected titles; return those it doesn't."""
+    waited = 0.0
+    while True:
+        stale = _stale_in_library(key, language, expected)
+        if not stale or waited >= LIBRARY_WAIT_SECONDS:
+            return stale
+        lingq_api.pause(LIBRARY_POLL_SECONDS)
+        waited += LIBRARY_POLL_SECONDS
+
+
+def _settle_library_titles(
+    key: str, target: Target, renamed: dict[int, str], result: Result
+) -> None:
+    """Make sure LingQ's library pages show the titles lessons were renamed to.
+
+    A rename made right after an import can be overwritten in the library's own copy of the
+    title. If the listing still has the old title after a wait, renaming the lesson away and
+    back (a real change, unlike saving the same title again) makes LingQ refresh it.
+    """
+    if not renamed:
+        return
+    try:
+        stale = _stale_in_library(key, target.language, renamed)
+        if stale:
+            print(f"Waiting for LingQ's library to show {len(stale)} new titles", flush=True)
+            stale = _wait_for_library(key, target.language, stale)
+        nudged = dict(stale)
+        for lesson_id, title in stale.items():
+            lingq_api.set_lesson_title(key, target.language, lesson_id, f"{title} (renaming)")
+            lingq_api.pause(10.0)
+            lingq_api.set_lesson_title(key, target.language, lesson_id, title)
+        if stale:
+            stale = _wait_for_library(key, target.language, stale)
+    except WorkflowError as exc:
+        result.notes.append(f"could not check LingQ's library listing: {exc}")
+        return
+    for lesson_id, title in nudged.items():
+        if lesson_id in stale:
+            result.notes.append(
+                f"LingQ's library may still show the old title for {title!r}; "
+                "it can take a while to catch up"
+            )
+        else:
+            result.notes.append(
+                f"LingQ's library showed the old title for {title!r}; "
+                "renamed it away and back to refresh it"
+            )
 
 
 def _after_import(
@@ -445,10 +537,12 @@ def _after_import(
     except WorkflowError as exc:
         unreadable = f"could not read the course's lessons: {exc}"
     by_id = {c.id: c for c in in_course}
+    renamed: dict[int, str] = {}
     jobs: list[tuple[Lesson, list[int], str | None]] = []
     for lesson, outcome in accepted:
         parts = [c for c in in_course if is_split_part(c.title, lesson.title)]
-        _note_changes(lesson, outcome.id, by_id, parts, result)
+        if renamed_lesson := _note_changes(key, target, lesson, outcome.id, by_id, parts, result):
+            renamed[renamed_lesson[0]] = renamed_lesson[1]
         ids = [outcome.id] if outcome.id is not None else []
         ids += [c.id for c in parts if c.id not in ids]
         problem = unreadable if not ids else None
@@ -464,8 +558,10 @@ def _after_import(
     jobs += [(m.lesson, [c.id for c in m.targets], m.problem) for m in missing]
     wanted = [job for job in jobs if job[0].link]
     if not wanted:
+        _settle_library_titles(key, target, renamed, result)
         return
-    print(f"Adding YouTube links to {len(wanted)} lessons", flush=True)
+    print(f"Adding YouTube videos to {len(wanted)} lessons", flush=True)
+    failures_before = len(result.failed)
     for lesson, ids, problem in wanted:
         try:
             if problem or not ids:
@@ -475,6 +571,10 @@ def _after_import(
         except WorkflowError as exc:
             print(f"  LINK NOT ADDED: {lesson.title}: {exc}", flush=True)
             result.failed.append((lesson.title, f"link not added: {exc}"))
+    added = len(wanted) - (len(result.failed) - failures_before)
+    of = f" of {len(wanted)}" if added < len(wanted) else ""
+    print(f"Added videos to {added}{of} lessons.", flush=True)
+    _settle_library_titles(key, target, renamed, result)
 
 
 def run_upload(
@@ -521,9 +621,14 @@ def run_upload(
     return result
 
 
-def print_summary(result: Result) -> None:
-    """Print how an upload went, with every lesson that was not uploaded and why."""
-    print(f"Uploaded {len(result.uploaded)} lessons to LingQ.")
+def print_summary(result: Result, target: Target | None = None) -> None:
+    """Print how an upload went: what was sent, what LingQ changed, and a closing verdict."""
+    print("Upload summary:")
+    split = ""
+    if result.extra_parts:
+        total = len(result.uploaded) + result.extra_parts
+        split = f" (LingQ split {result.split_lessons} of them, so the course got {total})"
+    print(f"Uploaded {len(result.uploaded)} lessons to LingQ{split}.")
     if result.left_for_later:
         print(f"{result.left_for_later} more are left for the next run (limit).")
     if result.notes:
@@ -535,3 +640,11 @@ def print_summary(result: Result) -> None:
         print(f"Not uploaded or not finished ({len(not_uploaded)}):")
         for title, why in not_uploaded:
             print(f"  {title}: {why}")
+    problems = len(result.left_out) + len(result.failed)
+    where = f' "{target.title}" (course {target.course_id})' if target and target.course_id else ""
+    if problems:
+        print(f"Finished with problems: {problems} could not be done (listed above).")
+    elif result.uploaded:
+        print(f"Success: {len(result.uploaded)} lessons uploaded to{where or ' LingQ'}.")
+    else:
+        print("Nothing new to upload: everything was already in the course.")

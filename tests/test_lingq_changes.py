@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from fake_lingq import COURSE_ID, UploadTestCase
+from fake_lingq import COURSE_ID, TWO_PER_REQUEST, UploadTestCase
 
 from lingq_videos import upload
 from lingq_videos.lingq_api import CourseLesson
@@ -37,10 +37,10 @@ class VideosByLessonNumberTests(UploadTestCase):
         result = self.upload(self.folder)
 
         self.assertEqual(self.videos(), [f"{WATCH}vid000", f"{WATCH}vid001"])
-        self.assertIn("Note: LingQ titled the lesson for 'Dos' as 'Otro nombre'", result.stdout)
+        self.assertIn("  LingQ titled the lesson for 'Dos' as 'Otro nombre'", result.stdout)
         self.assertIn("Notes from LingQ (1):", result.stdout)
 
-    def test_the_reply_is_matched_by_the_position_sent_not_by_its_order(self):
+    def test_the_reply_is_matched_by_the_lessons_place_in_the_request_not_by_its_order(self):
         self.make_folder(["Uno", "Dos", "Tres"])
         self.lingq.shuffle_reply = True
 
@@ -80,6 +80,177 @@ class VideosByLessonNumberTests(UploadTestCase):
         return [x["video"] for x in self.lingq.lessons if x["course"] == course]
 
 
+class RenameTests(UploadTestCase):
+    def titles_in_course(self):
+        return self.lingq.titles(COURSE_ID)
+
+    def title_updates(self):
+        return [body for _, body, _ in self.lingq.patches if "title" in body]
+
+    def test_a_lesson_that_lingq_gave_another_title_is_renamed_to_the_one_we_sent(self):
+        self.make_folder(["Uno", "Dos", "Tres"])
+        self.lingq.retitled = {"Tres": "Uno"}  # the lesson for "Tres" came back as a second "Uno"
+
+        result = self.upload(self.folder)
+
+        self.assertEqual(self.titles_in_course(), ["Uno", "Dos", "Tres"])
+        self.assertEqual(self.title_updates(), [{"title": "Tres"}])
+        self.assertIn(
+            "LingQ titled the lesson for 'Tres' as 'Uno'; renamed it to 'Tres'", result.stdout
+        )
+
+    def test_a_second_run_after_a_rename_finds_every_lesson_and_sends_nothing(self):
+        self.make_folder(["Uno", "Dos", "Tres"])
+        self.lingq.retitled = {"Tres": "Uno"}
+        self.upload(self.folder)
+        self.lingq.requests.clear()
+        self.lingq.patches.clear()
+
+        self.upload(self.folder)
+
+        self.assertEqual(self.lingq.requests, [])
+        self.assertEqual(self.lingq.patches, [])
+
+    def test_a_rename_that_lingq_forgets_is_sent_again_until_it_is_kept(self):
+        self.make_folder(["Uno", "Dos"])
+        self.lingq.retitled = {"Dos": "Otro nombre"}
+        self.lingq.lose_updates = 1
+
+        self.upload(self.folder)
+
+        self.assertEqual(self.titles_in_course(), ["Uno", "Dos"])
+        self.assertEqual(len(self.title_updates()), 2)
+
+    def test_a_rename_that_is_refused_is_a_note_not_a_failure_and_the_video_still_lands(self):
+        self.make_folder(["Uno", "Dos"])
+        self.lingq.retitled = {"Dos": "Otro nombre"}
+        self.lingq.title_update_status = 500
+
+        result = self.upload(self.folder)
+
+        self.assertIn("could not rename it", result.stdout)
+        self.assertEqual(self.titles_in_course(), ["Uno", "Otro nombre"])
+        self.assertEqual(self.lingq.lessons[1]["video"], f"{WATCH}vid001")
+
+    def test_a_title_that_differs_only_in_spacing_or_form_is_left_alone(self):
+        self.make_folder(["Uno", "Dos"])
+        self.lingq.retitled = {"Dos": "  Dos "}
+
+        result = self.upload(self.folder)
+
+        self.assertEqual(self.title_updates(), [])
+        self.assertNotIn("Notes from LingQ", result.stdout)
+
+    def test_the_parts_of_a_split_lesson_are_never_renamed(self):
+        self.make_folder(["Uno", "Largo"])
+        self.lingq.splits = {"Largo"}
+
+        self.upload(self.folder)
+
+        self.assertEqual(self.title_updates(), [])
+        self.assertEqual(self.titles_in_course(), ["Uno", "1: Largo", "2: Largo"])
+
+
+class PositionTests(UploadTestCase):
+    """LingQ numbers the lessons of a request 1, 2, 3... and looks titles up by that number."""
+
+    def test_lessons_are_numbered_from_one_in_every_request(self):
+        self.make_folder([f"Episodio {i:02d}" for i in range(5)])
+
+        self.upload(self.folder, "--request-mb", TWO_PER_REQUEST)
+
+        for request in self.lingq.requests:
+            self.assertEqual(
+                [x["pos"] for x in request["lessons"]], list(range(1, len(request["lessons"]) + 1))
+            )
+
+    def test_lessons_added_to_a_course_keep_their_titles_and_videos_when_lingq_matches_by_number(
+        self,
+    ):
+        self.lingq.title_by_position = True
+        self.make_folder(["Uno", "Dos", "Tres"])
+        self.upload(self.folder)
+        self.make_folder(["Uno", "Dos", "Tres", "Cuatro", "Cinco", "Seis", "Siete"])
+
+        self.upload(
+            self.folder
+        )  # sends "Cuatro".."Siete"; before the fix, "Siete" came back as "Cuatro"
+
+        self.assertEqual(
+            self.lingq.titles(COURSE_ID),
+            ["Uno", "Dos", "Tres", "Cuatro", "Cinco", "Seis", "Siete"],
+        )
+        videos = [x["video"] for x in self.lingq.lessons if x["course"] == COURSE_ID]
+        self.assertEqual(videos, [f"{WATCH}vid{i:03d}" for i in range(7)])
+
+    def test_a_reply_numbered_by_request_is_not_confused_with_the_lessons_course_positions(self):
+        self.make_folder(["Uno", "Dos", "Tres"])
+        self.upload(self.folder)
+        self.make_folder(["Uno", "Dos", "Tres", "Cuatro", "Cinco"])
+
+        result = self.upload(self.folder)
+
+        self.assertNotIn("LINK NOT ADDED", result.stdout)
+        self.assertNotIn("Notes from LingQ", result.stdout)
+
+
+class LibraryTitleTests(UploadTestCase):
+    """LingQ's library pages read a separate copy of each title, which can lag or not follow."""
+
+    def library_titles(self):
+        return [x["library"] for x in self.lingq.lessons if x["course"] == COURSE_ID]
+
+    def title_updates(self):
+        return [body["title"] for _, body, _ in self.lingq.patches if "title" in body]
+
+    def setUp(self):
+        super().setUp()
+        self.make_folder(["Uno", "Dos", "Tres"])
+        self.lingq.retitled = {"Tres": "Uno"}  # the lesson for "Tres" comes back as a second "Uno"
+
+    def test_a_rename_the_library_shows_is_left_alone(self):
+        self.upload(self.folder)
+
+        self.assertEqual(self.library_titles(), ["Uno", "Dos", "Tres"])
+        self.assertEqual(self.title_updates(), ["Tres"])
+
+    def test_a_library_that_did_not_follow_the_rename_is_nudged_by_renaming_away_and_back(self):
+        self.lingq.library_stale_updates = 1  # LingQ keeps the old title the first time
+
+        result = self.upload(self.folder)
+
+        self.assertEqual(self.library_titles(), ["Uno", "Dos", "Tres"])
+        self.assertEqual(self.title_updates(), ["Tres", "Tres (renaming)", "Tres"])
+        self.assertIn(
+            "showed the old title for 'Tres'; renamed it away and back to refresh it", result.stdout
+        )
+
+    def test_a_library_that_never_catches_up_is_reported_without_failing_the_run(self):
+        self.lingq.library_stale_updates = 99
+
+        result = self.upload(self.folder)
+
+        self.assertIn("may still show the old title for 'Tres'", result.stdout)
+        self.assertEqual(
+            [x["title"] for x in self.lingq.lessons][-1], "Tres"
+        )  # the lesson is right
+
+    def test_the_library_is_not_looked_at_when_nothing_was_renamed(self):
+        self.lingq.retitled = {}
+
+        self.upload(self.folder)
+
+        self.assertFalse([g for g, _ in self.lingq.gets if "/search/" in g])
+
+    def test_a_library_listing_that_cannot_be_read_is_a_note_not_an_error(self):
+        self.lingq.search_status = 500
+
+        result = self.upload(self.folder)
+
+        self.assertIn("could not check LingQ's library listing", result.stdout)
+        self.assertEqual(self.title_updates(), ["Tres"])  # the rename itself still happened
+
+
 class SplitLessonTests(UploadTestCase):
     def setUp(self):
         super().setUp()
@@ -96,7 +267,9 @@ class SplitLessonTests(UploadTestCase):
             self.parts(),
             {"Uno": f"{WATCH}vid000", "1: Largo": f"{WATCH}vid001", "2: Largo": f"{WATCH}vid001"},
         )
-        self.assertIn("Note: LingQ split 'Largo' into 2 lessons", result.stdout)
+        self.assertIn("  LingQ split 'Largo' into 2 lessons", result.stdout)
+        self.assertEqual(result.stdout.count("LingQ split 'Largo'"), 1)  # said once, in the summary
+        self.assertIn("(LingQ split 1 of them, so the course got 3)", result.stdout)
         self.assertNotIn("LINK NOT ADDED", result.stdout)
 
     def test_a_second_run_knows_the_split_parts_are_the_lesson_and_sends_nothing(self):
@@ -166,6 +339,16 @@ class ReplyOutcomeTests(unittest.TestCase):
         (outcome,) = upload.reply_outcomes(reply, self.sent("A"))
 
         self.assertIsNone(outcome.id)
+
+
+class SameTitleTests(unittest.TestCase):
+    def test_spacing_and_accent_form_do_not_make_a_different_title(self):
+        self.assertTrue(upload.same_title("Fría", "Fri\u0301a"))  # a composed and a decomposed í
+        self.assertTrue(upload.same_title("  Dos   cosas ", "Dos cosas"))
+
+    def test_a_different_word_or_capital_does_make_one(self):
+        self.assertFalse(upload.same_title("Dos", "Tres"))
+        self.assertFalse(upload.same_title("Dos", "dos"))
 
 
 class SplitTitleTests(unittest.TestCase):

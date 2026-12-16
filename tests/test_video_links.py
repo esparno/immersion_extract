@@ -30,7 +30,7 @@ class VideoLinkTests(UploadTestCase):
             },
         )
         self.assertTrue(all(auth == f"Token {KEY}" for _, _, auth in self.lingq.patches))
-        self.assertIn("Adding YouTube links to 3 lessons", result.stdout)
+        self.assertIn("Adding YouTube videos to 3 lessons", result.stdout)
 
     def test_a_lesson_that_already_has_its_video_is_not_touched_again(self):
         self.make_folder(["Uno", "Dos"])
@@ -96,7 +96,7 @@ class VideoLinkTests(UploadTestCase):
 
         self.assertEqual(self.lingq.patches, [])
         self.assertEqual(sorted(self.titles(self.lingq.requests[0])), ["Dos", "Uno"])
-        self.assertNotIn("Adding YouTube links", result.stdout)
+        self.assertNotIn("Adding YouTube videos", result.stdout)
 
     def test_a_dry_run_says_how_many_lessons_have_no_link(self):
         self.make_folder(["Uno", "Dos"])

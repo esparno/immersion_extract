@@ -56,12 +56,18 @@ def begin(options: Options, source: str, default_name: str | None) -> Target | N
     return target
 
 
-def _send(options: Options, target: Target, lessons: list[Lesson]) -> int:
-    """Upload lessons and print the summary; return 1 if any could not be uploaded."""
+def _send(options: Options, target: Target, lessons: list[Lesson], earlier: bool) -> int:
+    """Upload lessons and print the summary; return 1 if any could not be uploaded.
+
+    `earlier` says these are episodes from earlier runs (--upload-all), not this run's.
+    """
     choices = options.upload
     if not lessons:
         return 0
-    print("\nUploading to LingQ", flush=True)
+    which = (
+        "earlier episodes to LingQ (--upload-all)" if earlier else "this run's episodes to LingQ"
+    )
+    print(f"\nUploading {which}", flush=True)
     try:
         result = upload.run_upload(
             choices.key or "",
@@ -73,7 +79,7 @@ def _send(options: Options, target: Target, lessons: list[Lesson]) -> int:
     except WorkflowError as exc:  # the run carries on; the status says it went wrong
         print(f"UPLOAD FAILED: {exc}", file=sys.stderr, flush=True)
         return 1
-    upload.print_summary(result)
+    upload.print_summary(result, target)
     return 1 if result.has_problems else 0
 
 
@@ -86,7 +92,12 @@ def _only(lessons: list[Lesson], notes: list[str], stems: set[str]) -> list[Less
 
 
 def upload_collection(
-    options: Options, target: Target, folder: Path, names: dict[str, str], ids: set[str] | None
+    options: Options,
+    target: Target,
+    folder: Path,
+    names: dict[str, str],
+    ids: set[str] | None,
+    earlier: bool = False,
 ) -> int:
     """Upload the episodes of a playlist or batch folder; ids limits them to those episodes.
 
@@ -100,7 +111,7 @@ def upload_collection(
         return 1
     if ids is not None:
         lessons = _only(lessons, notes, {names[i] for i in ids if i in names})
-    return _send(options, target, lessons)
+    return _send(options, target, lessons, earlier)
 
 
 def video_folder_lesson(folder: Path) -> Lesson | None:
@@ -116,10 +127,12 @@ def video_folder_lesson(folder: Path) -> Lesson | None:
     return Lesson(str(stem), audio, subtitles, link)
 
 
-def upload_videos(options: Options, target: Target, folders: list[Path]) -> int:
+def upload_videos(
+    options: Options, target: Target, folders: list[Path], earlier: bool = False
+) -> int:
     """Upload the lessons in these video folders, in this order (a URL list)."""
     lessons = [lesson for f in folders if (lesson := video_folder_lesson(f))]
-    return _send(options, target, _distinct(lessons))
+    return _send(options, target, _distinct(lessons), earlier)
 
 
 def _distinct(lessons: list[Lesson]) -> list[Lesson]:

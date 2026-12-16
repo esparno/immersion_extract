@@ -29,6 +29,8 @@ IMPORT_TIMEOUT_SECONDS = 600  # an import request can carry hundreds of megabyte
 TIMEOUT_SECONDS = 60
 MAX_PAGES = 50  # a stop, in case LingQ never says a list has ended
 LINK_WAITS = (0.0, 1.0, 3.0, 8.0)  # seconds before each try at putting a video on a lesson
+LIBRARY_PAGES = 10  # pages of 100 lessons to look through for a lesson in the library listing
+WAIT_SCALE_VARIABLE = "LINGQ_WAIT_SCALE"  # tests set this to 0 so waiting takes no time
 
 
 class RequestTooLargeError(WorkflowError):
@@ -46,6 +48,11 @@ class CourseLesson:
     id: int
     title: str
     video: str | None  # its YouTube link, if it has one
+
+
+def pause(seconds: float) -> None:
+    """Wait for LingQ to catch up. (LINGQ_WAIT_SCALE shortens or removes every wait.)"""
+    time.sleep(seconds * float(os.environ.get(WAIT_SCALE_VARIABLE, "1")))
 
 
 def base_url() -> str:
@@ -180,21 +187,55 @@ def list_course_lessons(key: str, language: str, course_id: int) -> list[CourseL
     ]
 
 
-def set_video_link(key: str, language: str, lesson_id: int, link: str) -> None:
-    """Put a YouTube video on a lesson and check that LingQ kept it.
+def library_titles(key: str, language: str, lesson_ids: set[int]) -> dict[int, str]:
+    """The titles LingQ's library pages show for these lessons (those it could find).
 
-    LingQ can accept an update and then lose it (a lesson is still being processed just after
-    it is imported), so the lesson is read back, and the update is sent again if it is not
-    there. `video` is what makes LingQ attach the video; the other two say where it is from.
+    LingQ's library pages read their own copy of each title, which can differ from the
+    lesson's real one. The listing is newest first, so just-uploaded lessons come early.
     """
+    found: dict[int, str] = {}
+    for page in range(1, LIBRARY_PAGES + 1):
+        reply = get_json(
+            key,
+            f"/api/v3/{parse.quote(language)}/search/"
+            f"?shelf=my_lessons&type=content&sortBy=recentlyOpened&page={page}&page_size=100",
+        )
+        for item in reply.get("results") or []:
+            if isinstance(item, dict) and item.get("id") in lesson_ids:
+                found[item["id"]] = str(item.get("title") or "")
+        if len(found) == len(lesson_ids) or not reply.get("next"):
+            break
+    return found
+
+
+def _update_until_kept(
+    key: str, path: str, body: dict[str, Any], field: str, expected: str, what: str
+) -> None:
+    """Update a lesson and check that LingQ kept it, sending the update again if it did not.
+
+    LingQ can accept an update and then lose it (a lesson is still being processed just
+    after it is imported), so the lesson is read back after each try.
+    """
+    for wait in LINK_WAITS:
+        pause(wait)
+        patch_json(key, path, body)
+        if get_json(key, path).get(field) == expected:
+            return
+    raise WorkflowError(f"LingQ did not keep the {what}")
+
+
+def set_video_link(key: str, language: str, lesson_id: int, link: str) -> None:
+    """Put a YouTube video on a lesson. `video` is what makes LingQ attach the video; the
+    other two fields say where it is from."""
     path = f"/api/v3/{parse.quote(language)}/lessons/{lesson_id}/"
     body = {"originalUrl": link, "external_type": "youtube", "video": link}
-    for wait in LINK_WAITS:
-        time.sleep(wait)
-        patch_json(key, path, body)
-        if get_json(key, path).get("videoUrl") == link:
-            return
-    raise WorkflowError("LingQ did not keep the video link")
+    _update_until_kept(key, path, body, "videoUrl", link, "video link")
+
+
+def set_lesson_title(key: str, language: str, lesson_id: int, title: str) -> None:
+    """Change a lesson's title."""
+    path = f"/api/v3/{parse.quote(language)}/lessons/{lesson_id}/"
+    _update_until_kept(key, path, {"title": title}, "title", title, "title")
 
 
 class MultipartBody(io.RawIOBase):
@@ -260,17 +301,22 @@ def send_import(
     language: str,
     course_id: int | None,
     course_title: str,
-    lessons: list[tuple[int, str, Path, Path]],
+    lessons: list[tuple[str, Path, Path]],
 ) -> dict[str, Any]:
     """Send one import request and return LingQ's reply.
 
-    Each lesson is (position in the course, title, audio file, subtitle file). The request
-    adds them to the course, or makes a new course with that title when there is no ID.
+    Each lesson is (title, audio file, subtitle file). The request adds them to the course,
+    or makes a new course with that title when there is no ID.
+
+    The lessons are numbered 1, 2, 3... within the request, whatever their place in the
+    course. LingQ numbers the lessons it makes that way and looks up titles by number, so
+    other numbers can give a lesson another lesson's title. LingQ adds the lessons to the end
+    of an existing course in the order sent.
     """
     files: list[Path] = []
     described = []
-    for position, title, audio, subtitles in lessons:
-        described.append({"pos": position, "title": title, "files": [len(files), len(files) + 1]})
+    for number, (title, audio, subtitles) in enumerate(lessons, 1):
+        described.append({"pos": number, "title": title, "files": [len(files), len(files) + 1]})
         files += [audio, subtitles]
     course = ("collection", str(course_id)) if course_id else ("collection_title", course_title)
     body = MultipartBody(

@@ -188,7 +188,7 @@ def apply_limit(tally: Tally, options: Options, label: str, done: bool, name: st
     """
     if done and not options.force:
         tally.skipped += 1
-        print(f"{label} Skipping, already processed: {name}")
+        print(f"{label} Skipping download, already processed: {name}")
         return "skip"
     if tally.processed >= options.limit:
         print(f"Reached --limit {options.limit}; run again to continue.")
@@ -287,10 +287,11 @@ def _finish(
     )
     where = folder / BULK_FOLDER if options.layout == "bulk" else folder
     skipped = f"; {tally.skipped} skipped (already processed)" if tally.skipped else ""
+    pairs = "downloaded in this run" if options.upload.enabled else "ready to import"
     print(
-        f"\nFinished: {tally.successes} fully complete; "
+        f"\nRun summary:\nFinished: {tally.successes} fully complete; "
         f"{len(tally.failures)} partial/failed{skipped}."
-        f"\nMP3/SRT pairs ready to import: {tally.pairs}, in {where}"
+        f"\nMP3/SRT pairs {pairs}: {tally.pairs}, in {where}"
     )
     if tally.used_auto:
         print(f"Episodes using automatic captions (see report.json): {len(tally.used_auto)}")
@@ -342,7 +343,9 @@ def process_collection(
     if target and options.upload.upload_all:  # episodes from earlier runs go first
         if options.layout == "bulk":
             finalize_names(folder, options.layout, names, names_file, pending, pending_file)
-        upload_status |= autoupload.upload_collection(options, target, folder, names, None)
+        upload_status |= autoupload.upload_collection(
+            options, target, folder, names, None, earlier=True
+        )
     tally = Tally()
     # The list written for you stays in playlist order; only the processing order changes.
     ordered = episodes[::-1] if options.reverse else episodes
@@ -464,8 +467,8 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     target = autoupload.begin(options, f"{len(urls)} URLs", default_name=None)
     upload_status = 0
     if target and options.upload.upload_all:
-        earlier = [f for url in urls for f in video_folders(url, base_dir, folder_suffix(options))]
-        upload_status |= autoupload.upload_videos(options, target, earlier)
+        before = [f for url in urls for f in video_folders(url, base_dir, folder_suffix(options))]
+        upload_status |= autoupload.upload_videos(options, target, before, earlier=True)
     finished: dict[int, Path] = {}  # a finished video's place in the list: its folder
     tally = Tally()
     failures = []
@@ -495,7 +498,9 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
             failures.append((url, str(exc)))
             print(f"  FAILED: {exc}", file=sys.stderr, flush=True)
     skipped = f"; {tally.skipped} skipped (already processed)" if tally.skipped else ""
-    print(f"\nFinished: {tally.successes} succeeded; {len(failures)} failed{skipped}.")
+    print(
+        f"\nRun summary:\nFinished: {tally.successes} succeeded; {len(failures)} failed{skipped}."
+    )
     for url, reason in failures:
         print(f"  {url}: {reason}", file=sys.stderr)
     if tally.successes:

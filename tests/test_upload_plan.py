@@ -443,10 +443,10 @@ class ReplyProblemTests(unittest.TestCase):
 
 
 class SummaryTests(unittest.TestCase):
-    def summary(self, result):
+    def summary(self, result, target=None):
         out = io.StringIO()
         with redirect_stdout(out):
-            upload.print_summary(result)
+            upload.print_summary(result, target)
         return out.getvalue()
 
     def test_the_summary_lists_everything_not_uploaded_with_the_reason(self):
@@ -468,9 +468,39 @@ class SummaryTests(unittest.TestCase):
     def test_a_clean_upload_has_no_list(self):
         self.assertNotIn("Not uploaded", self.summary(upload.Result(uploaded=["Uno"])))
 
-    def test_only_failures_are_problems(self):
+    def test_failures_and_lessons_left_out_are_problems_but_lessons_already_there_are_not(self):
         self.assertFalse(upload.Result(skipped=[("a", "already in the course")]).has_problems)
         self.assertTrue(upload.Result(failed=[("a", "x")]).has_problems)
+        self.assertTrue(
+            upload.Result(skipped=[("a", "5 MB is more than one request")]).has_problems
+        )
+
+    def test_the_last_line_is_a_verdict(self):
+        target = upload.Target("es", 77, "Mi Curso")
+
+        success = self.summary(upload.Result(uploaded=["a", "b"]), target)
+        nothing = self.summary(upload.Result(skipped=[("a", "already in the course")]), target)
+        problems = self.summary(upload.Result(uploaded=["a"], failed=[("b", "x")]), target)
+
+        self.assertEqual(
+            success.splitlines()[-1], 'Success: 2 lessons uploaded to "Mi Curso" (course 77).'
+        )
+        self.assertEqual(
+            nothing.splitlines()[-1], "Nothing new to upload: everything was already in the course."
+        )
+        self.assertEqual(
+            problems.splitlines()[-1], "Finished with problems: 1 could not be done (listed above)."
+        )
+
+    def test_the_summary_starts_with_a_heading_and_counts_what_a_split_made(self):
+        result = upload.Result(uploaded=["a", "b"], split_lessons=1, extra_parts=1)
+
+        lines = self.summary(result).splitlines()
+
+        self.assertEqual(lines[0], "Upload summary:")
+        self.assertEqual(
+            lines[1], "Uploaded 2 lessons to LingQ (LingQ split 1 of them, so the course got 3)."
+        )
 
 
 if __name__ == "__main__":

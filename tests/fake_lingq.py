@@ -48,10 +48,14 @@ class FakeLingQ:
         self.status = 200  # what lookups and updates are answered with (not 200: an error)
         self.import_status = 200  # what imports are answered with ("drop": hang up on them)
         self.patch_status = 200
+        self.title_update_status = 200  # what updates that change a title are answered with
+        self.library_stale_updates = 0  # renames the library listing will not pick up
+        self.search_status = 200  # what the library listing is answered with
         self.lose_updates = 0  # how many updates to accept and then forget
         self.failing = {}  # lesson title: the error LingQ reports for it
         self.error_body = b'{"detail": "no"}'
         self.reply_text = None  # when set, sent as the reply to an import instead of the usual
+        self.title_by_position = False  # LingQ gives lesson N the title that was sent as N
         self.splits = set()  # titles of lessons that LingQ splits into two parts
         self.retitled = {}  # sent title: the title LingQ gives the lesson instead
         self.shuffle_reply = False  # answer with the lessons in the other order
@@ -80,11 +84,19 @@ class FakeLingQ:
                 start = (page - 1) * owner.page_size
                 if detail := re.fullmatch(r"/api/v3/[^/]+/lessons/(\d+)/", split.path):
                     lesson = owner.lesson(int(detail[1]))
-                    return self.reply({"id": lesson["id"], "videoUrl": lesson["video"]})
+                    return self.reply(
+                        {"id": lesson["id"], "title": lesson["title"], "videoUrl": lesson["video"]}
+                    )
                 if course := re.fullmatch(r"/api/v3/[^/]+/collections/(\d+)/", split.path):
                     found = owner.course(int(course[1]))
                     return self.reply(found or {}, 200 if found else 404)
-                if listed := re.fullmatch(r"/api/v3/[^/]+/collections/(\d+)/lessons/", split.path):
+                if re.fullmatch(r"/api/v3/[^/]+/search/", split.path):  # the library's listing
+                    if owner.search_status != 200:
+                        return self.reply({}, owner.search_status)
+                    rows = [{"id": x["id"], "title": x["library"]} for x in reversed(owner.lessons)]
+                elif listed := re.fullmatch(
+                    r"/api/v3/[^/]+/collections/(\d+)/lessons/", split.path
+                ):
                     if not owner.course(int(listed[1])):
                         return self.reply({}, 404)
                     rows = [
@@ -101,11 +113,21 @@ class FakeLingQ:
             def do_PATCH(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 lesson_id = int(re.search(r"/lessons/(\d+)/", self.path)[1])
+                owner.patches.append((lesson_id, body, self.headers.get("Authorization")))
+                if "title" in body and owner.title_update_status != 200:
+                    return self.reply({}, owner.title_update_status)
                 if owner.lose_updates > 0:  # accepted, then forgotten
                     owner.lose_updates -= 1
                 else:
-                    owner.lesson(lesson_id)["video"] = body.get("video")
-                owner.patches.append((lesson_id, body, self.headers.get("Authorization")))
+                    lesson = owner.lesson(lesson_id)
+                    for field in ("title", "video"):
+                        if field in body:
+                            lesson[field] = body[field]
+                    if "title" in body:
+                        if owner.library_stale_updates > 0:  # the library keeps the old title
+                            owner.library_stale_updates -= 1
+                        else:
+                            lesson["library"] = body["title"]
                 self.reply({}, owner.patch_status)
 
             def do_POST(self):
@@ -136,9 +158,15 @@ class FakeLingQ:
                     self.wfile.write(owner.error_body)
                     return
                 course_id = owner.course_for(fields)
+                sent = json.loads(fields["lessons"])
+                sent_titles = {item["pos"]: item["title"] for item in sent}
                 lessons = []
-                for item in json.loads(fields["lessons"]):
-                    lesson = {"pos": item["pos"], "title": item["title"], "status": "created"}
+                for index, item in enumerate(sent, 1):
+                    if owner.title_by_position:  # LingQ's quirk: lesson N gets the title sent as N
+                        item = item | {"title": sent_titles.get(index, item["title"])}
+                    # The reply numbers the lessons 1, 2, 3... in the order sent, whatever
+                    # positions were sent.
+                    lesson = {"pos": index, "title": item["title"], "status": "created"}
                     if item["title"] in owner.failing:
                         lesson |= {"status": "error", "error": owner.failing[item["title"]]}
                     elif item["title"] in owner.splits:  # a long lesson becomes two
@@ -175,7 +203,7 @@ class FakeLingQ:
     def add_lesson(self, course_id, title, video=None):
         """Put a lesson in a course, as if it had been imported earlier."""
         lesson = {"id": 48000000 + len(self.lessons), "course": course_id, "title": title}
-        self.lessons.append(lesson | {"video": video})
+        self.lessons.append(lesson | {"video": video, "library": title})
         return lesson["id"]
 
     def course_for(self, fields):
@@ -237,6 +265,7 @@ class UploadTestCase(FakeToolsTestCase):
         self.addCleanup(self.lingq.close)
         self.env["LINGQ_API_BASE"] = self.lingq.url
         self.env["LINGQ_API_KEY"] = KEY
+        self.env["LINGQ_WAIT_SCALE"] = "0"  # the tool's waits (for LingQ to settle) take no time
         self.folder = self.root / "Mi Lista__PLX"
 
     def make_folder(self, stems, language="es", folder=None, layout="bulk"):

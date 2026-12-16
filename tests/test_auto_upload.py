@@ -106,6 +106,36 @@ class WhetherToUploadTests(AutoUploadTestCase):
         self.assertEqual(self.lingq.requests, [])
 
 
+class RunMessageTests(AutoUploadTestCase):
+    def test_a_run_ends_with_a_run_summary_and_then_the_upload_is_summarized_after_it(self):
+        result = self.run_script("--playlist", PLAYLIST_URL, "--upload")
+
+        text = result.stdout
+        self.assertIn("\nRun summary:\nFinished: 3 fully complete", text)
+        self.assertLess(text.index("Run summary:"), text.index("Uploading this run's episodes"))
+        self.assertLess(text.index("Uploading this run's episodes"), text.index("Upload summary:"))
+        self.assertTrue(text.rstrip().splitlines()[-1].startswith("Success: 3 lessons uploaded to"))
+
+    def test_the_pairs_line_says_downloaded_when_uploading_and_ready_to_import_when_not(self):
+        uploading = self.run_script("--playlist", PLAYLIST_URL, "--upload")
+        self.assertIn("MP3/SRT pairs downloaded in this run: 3", uploading.stdout)
+
+        plain = self.run_script("--playlist", PLAYLIST_URL, "--no-upload", "--force")
+        self.assertIn("MP3/SRT pairs ready to import: 3", plain.stdout)
+
+    def test_skipped_downloads_are_worded_as_downloads(self):
+        self.run_script("--playlist", PLAYLIST_URL, "-n", "3")
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3")
+
+        self.assertIn("Skipping download, already processed", result.stdout)
+
+    def test_a_url_list_also_has_a_run_summary(self):
+        result = self.run_script(self.write_urls("both"), "--no-upload")
+
+        self.assertIn("\nRun summary:\nFinished: 1 succeeded", result.stdout)
+
+
 class CourseChoiceTests(AutoUploadTestCase):
     def test_a_second_run_finds_the_course_and_skips_what_it_already_has(self):
         self.run_script("--playlist", PLAYLIST_URL, "--upload")
@@ -321,7 +351,14 @@ class UploadAllTests(AutoUploadTestCase):
         self.assertEqual(
             self.course_titles(), sorted([STEM, f"{STEM} [auto]", f"{STEM} [missing]"])
         )
-        self.assertLess(result.stdout.index("Uploading to LingQ"), result.stdout.index("[3/3]"))
+        self.assertLess(
+            result.stdout.index("Uploading earlier episodes to LingQ (--upload-all)"),
+            result.stdout.index("[3/3]"),
+        )
+        self.assertLess(
+            result.stdout.index("[3/3]"),
+            result.stdout.index("Uploading this run's episodes to LingQ"),
+        )
 
     def test_upload_all_turns_uploading_on_by_itself(self):
         self.earlier_run()

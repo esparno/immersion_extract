@@ -53,7 +53,7 @@ class UploadTests(UploadTestCase):
         self.assertEqual(second["fields"]["collection"], str(COURSE_ID))
         self.assertNotIn("collection_title", second["fields"])
         self.assertEqual(self.titles(second), ["Tres"])
-        self.assertEqual(second["lessons"][0]["pos"], 3)
+        self.assertEqual(second["lessons"][0]["pos"], 1)  # numbered within the request
         self.assertIn("existing course 777, 2 lessons", result.stdout)
 
     def test_lessons_already_in_the_course_are_skipped_with_a_message_and_listed_at_the_end(self):
@@ -174,6 +174,59 @@ class UploadTests(UploadTestCase):
         self.assertIn("Uno", result.stdout)
 
 
+class ClosingMessageTests(UploadTestCase):
+    def test_a_clean_upload_ends_by_saying_it_succeeded_and_where(self):
+        self.make_folder(["Uno", "Dos", "Tres"])
+
+        result = self.upload(self.folder)
+
+        lines = result.stdout.splitlines()
+        self.assertIn("Upload summary:", lines)
+        self.assertEqual(
+            lines[-1], f'Success: 3 lessons uploaded to "Mi Lista" (course {COURSE_ID}).'
+        )
+
+    def test_the_videos_are_reported_as_added_when_they_all_were(self):
+        self.make_folder(["Uno", "Dos"])
+
+        result = self.upload(self.folder)
+
+        self.assertIn("Adding YouTube videos to 2 lessons", result.stdout)
+        self.assertIn("Added videos to 2 lessons.", result.stdout)
+
+    def test_the_videos_line_says_how_many_were_added_when_some_were_not(self):
+        self.make_folder(["Uno", "Dos"])
+        self.lingq.courses.append({"id": 50, "title": "Mi Lista"})
+        self.lingq.add_lesson(50, "Dos")  # twice, so its video can't be placed
+        self.lingq.add_lesson(50, "Dos")
+
+        result = self.upload(self.folder, expect=1)
+
+        self.assertIn("Added videos to 1 of 2 lessons.", result.stdout)
+
+    def test_a_run_with_nothing_new_says_so_instead_of_claiming_success(self):
+        self.make_folder(["Uno", "Dos"])
+        self.upload(self.folder)
+
+        result = self.upload(self.folder)
+
+        self.assertEqual(
+            result.stdout.splitlines()[-1],
+            "Nothing new to upload: everything was already in the course.",
+        )
+
+    def test_a_run_with_problems_ends_by_saying_so_and_the_exit_status_agrees(self):
+        self.make_folder(["Uno", "Dos"])
+        self.lingq.failing = {"Dos": "bad subtitles"}
+
+        result = self.upload(self.folder, expect=1)
+
+        self.assertEqual(
+            result.stdout.splitlines()[-1],
+            "Finished with problems: 1 could not be done (listed above).",
+        )
+
+
 class CourseChoiceTests(UploadTestCase):
     def test_a_course_name_that_matches_one_course_exactly_adds_to_it(self):
         self.make_folder(["Uno"])
@@ -272,7 +325,7 @@ class SizeAndLimitTests(UploadTestCase):
         self.assertEqual([len(r["lessons"]) for r in self.lingq.requests], [2, 2, 1])
         self.assertIn("collection_title", self.lingq.requests[0]["fields"])
         self.assertEqual(self.lingq.requests[1]["fields"]["collection"], str(COURSE_ID))
-        self.assertEqual(self.lingq.requests[2]["lessons"][0]["pos"], 5)
+        self.assertEqual(self.lingq.requests[2]["lessons"][0]["pos"], 1)
 
     def test_small_lessons_all_fit_in_one_request_by_default(self):
         self.make_folder([f"Episodio {i:02d}" for i in range(25)])
@@ -293,10 +346,11 @@ class SizeAndLimitTests(UploadTestCase):
         self.make_folder(["Uno", "Dos"])
         (self.folder / "LingQ_Bulk_Import" / "Dos.mp3").write_bytes(b"x" * 500)
 
-        result = self.upload(self.folder, "--request-mb", TWO_PER_REQUEST)
+        result = self.upload(self.folder, "--request-mb", TWO_PER_REQUEST, expect=1)
 
         self.assertEqual(self.titles(self.lingq.requests[0]), ["Uno"])
         self.assertIn("more than one request may hold", result.stdout)
+        self.assertIn("Finished with problems: 1 could not be done (listed above).", result.stdout)
         self.assertIn("  Dos: ", result.stdout.split("Not uploaded or not finished")[1])
 
     def test_each_request_waits_for_the_one_before_it_to_finish(self):
