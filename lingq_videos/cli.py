@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -21,6 +20,7 @@ from .settings import (
     Options,
     Settings,
     UploadChoices,
+    command_name,
     language_argument,
     load_settings,
 )
@@ -30,51 +30,51 @@ from .upload_cli import courses_command, upload_command
 
 def build_parser() -> argparse.ArgumentParser:
     """Define the command-line options."""
+    prog = command_name()
     parser = argparse.ArgumentParser(
-        prog=os.environ.get("LINGQ_VIDEOS_COMMAND", "python3 -m lingq_videos"),
-        description="YouTube → MP3 + timed SRT for LingQ (audio only, no video download). "
-        "Run '... upload --help' for the command that sends a finished bulk folder to LingQ, "
-        "and '... courses' to list your LingQ courses and their numbers.",
+        prog=prog,
+        usage=f"""{prog} [options] [URL_FILE]
+       {prog} --playlist PLAYLIST_URL [options]
+       {prog} upload FOLDER [options]
+       {prog} courses [TEXT] [options]""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="YouTube → MP3 + timed SRT for LingQ (audio only, no video download).\n"
+        "Each video becomes an MP3 and an SRT (from YouTube's captions, or transcribed with "
+        "MacWhisper)\nthat can be imported into LingQ, or uploaded to a LingQ course for you.",
+        epilog=f"""commands (add --help after either for its options):
+  {prog} upload FOLDER      send a finished playlist or batch folder to a LingQ course
+  {prog} courses [TEXT]     list your LingQ courses and their numbers
+
+examples:
+  # a whole playlist, with Spanish transcripts
+  {prog} --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --language es
+
+  # the same, then upload it to a LingQ course named like the playlist
+  {prog} --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --upload
+
+  # the videos listed in a text file, one folder per video
+  {prog} my_urls.txt --layout episode
+
+Defaults come from {CONFIG_FILENAME} (see config.example.ini); an option given here
+overrides it for one run. The LingQ API key comes from the LINGQ_API_KEY environment
+variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
     )
-    parser.add_argument(
+    what = parser.add_argument_group("what to process")
+    what.add_argument(
         "urls",
         nargs="?",
         type=Path,
         default=None,
-        help="Optional URL list (default: youtube_urls.txt beside this script)",
+        help="A text file with one video URL per line (default: youtube_urls.txt beside this "
+        "script). Not used with --playlist",
     )
-    parser.add_argument(
+    what.add_argument(
         "--playlist",
         "--pl",
         metavar="YOUTUBE_PLAYLIST_URL",
-        help="Process an entire playlist",
+        help="Process every video in this YouTube playlist, instead of a URL file",
     )
-    parser.add_argument(
-        "--language",
-        "-l",
-        type=language_argument,
-        metavar="CODE",
-        help="Transcript language code, as YouTube names it: ko, es, fr, ja, pt-BR... "
-        f"(default: the language setting in {CONFIG_FILENAME}). Only ko and es are tested; "
-        "other languages are experimental.",
-    )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        help=f"Destination (default: {CONFIG_FILENAME} setting, else {DEFAULT_OUTPUT_DIR})",
-    )
-    parser.add_argument(
-        "--layout",
-        choices=LAYOUTS,
-        help="bulk: one folder of MP3/SRT pairs; episode: a folder per video "
-        f"(default: {CONFIG_FILENAME} setting, else bulk for playlists and episode for URL lists)",
-    )
-    parser.add_argument(
-        "--batch-name",
-        help="Name for the folder of a URL-list run with the bulk layout "
-        "(default: the first video's title)",
-    )
-    parser.add_argument(
+    what.add_argument(
         "-n",
         "--limit",
         type=int,
@@ -83,24 +83,63 @@ def build_parser() -> argparse.ArgumentParser:
         "already processed, so the next run continues where this one stopped. "
         f"0 means no limit (default: {CONFIG_FILENAME} setting, else no limit)",
     )
-    parser.add_argument(
+    what.add_argument(
         "--reverse",
         action=argparse.BooleanOptionalAction,
-        help="Process the videos last to first (--no-reverse turns off a config.ini setting). "
-        "With --limit, the limit then counts from the end of the list",
+        help=f"Process the videos last to first (--no-reverse turns off a {CONFIG_FILENAME} "
+        "setting). With --limit, the limit then counts from the end of the list",
     )
-    parser.add_argument(
+    what.add_argument(
         "--retry",
         action="store_true",
         help="With --limit, don't skip videos that failed or only partly worked earlier",
     )
-    parser.add_argument("--model", help="Override the MacWhisper model ID for this run")
-    parser.add_argument(
+    transcription = parser.add_argument_group("language and transcription")
+    transcription.add_argument(
+        "--language",
+        "-l",
+        type=language_argument,
+        metavar="CODE",
+        help="Transcript language code, as YouTube names it: ko, es, fr, ja, pt-BR... "
+        f"(default: the language setting in {CONFIG_FILENAME}). Only ko and es are tested; "
+        "other languages are experimental.",
+    )
+    transcription.add_argument(
         "--macwhisper",
         choices=MACWHISPER_MODES,
-        help=f"When to transcribe (default: {CONFIG_FILENAME} setting, else {DEFAULT_MACWHISPER})",
+        help="When to transcribe with MacWhisper: always = every video; no_manual = when "
+        "YouTube has no manual captions; missing_any = unless it has both manual and "
+        f"automatic captions; never (default: {CONFIG_FILENAME} setting, else "
+        f"{DEFAULT_MACWHISPER})",
     )
-    auth = parser.add_mutually_exclusive_group()
+    transcription.add_argument("--model", help="Use this MacWhisper model ID for this run")
+    transcription.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-run MacWhisper even if a saved transcript exists, and allow switching a "
+        "folder to a different language",
+    )
+    output = parser.add_argument_group("where the files go")
+    output.add_argument(
+        "--output-dir",
+        type=Path,
+        help=f"Folder the downloads go in (default: {CONFIG_FILENAME} setting, else "
+        f"{DEFAULT_OUTPUT_DIR})",
+    )
+    output.add_argument(
+        "--layout",
+        choices=LAYOUTS,
+        help="bulk: one folder of MP3/SRT pairs, ready for LingQ's bulk import; episode: a "
+        f"folder per video (default: {CONFIG_FILENAME} setting, else bulk for playlists and "
+        "episode for URL lists)",
+    )
+    output.add_argument(
+        "--batch-name",
+        help="Name for the folder of a URL-list run with the bulk layout "
+        "(default: the first video's title)",
+    )
+    youtube = parser.add_argument_group("YouTube access")
+    auth = youtube.add_mutually_exclusive_group()
     auth.add_argument(
         "-b",
         "--browser",
@@ -108,42 +147,39 @@ def build_parser() -> argparse.ArgumentParser:
         dest="browser",
         choices=("chrome", "firefox", "safari", "brave", "edge"),
         default="chrome",
-        help="Use cookies from this browser (default: chrome; no flag needed)",
+        help="Use the cookies of this browser, which YouTube may need to allow downloads "
+        "(default: chrome; no flag needed)",
     )
     auth.add_argument(
         "--no-browser-cookies",
         action="store_true",
         help="Do not pass browser cookies (for public videos that work without login)",
     )
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Re-run MacWhisper even if a saved transcript exists, and allow switching a "
-        "folder to a different language",
-    )
-    parser.add_argument(
+    lingq = parser.add_argument_group("upload to LingQ (needs a LingQ API key)")
+    lingq.add_argument(
         "--upload",
         action=argparse.BooleanOptionalAction,
         help="Upload the episodes to LingQ after downloading, or not (--no-upload). "
         f"Default: upload_bulk or upload_episode under [lingq] in {CONFIG_FILENAME}, "
-        "whichever matches the layout, else no. Needs a LingQ API key",
+        "whichever matches the layout, else no",
     )
-    parser.add_argument(
+    lingq.add_argument(
         "--upload-all",
         action="store_true",
         help="Also upload episodes from earlier runs that are not in the course yet, before "
         "this run's downloads (implies --upload)",
     )
-    parser.add_argument(
+    lingq.add_argument(
         "--course-name",
-        help="The LingQ course to upload to, by name: added to if it exists, made if not "
-        "(default: the playlist or batch name; required for a URL list in the episode layout)",
+        help="The course to upload to, by name: added to if you have one with exactly this "
+        "name, made if not (default: the playlist or batch name; required for a URL list in "
+        "the episode layout)",
     )
-    parser.add_argument(
+    lingq.add_argument(
         "--course-id",
         type=int,
         metavar="ID",
-        help="The LingQ course to upload to, by number (see the courses command)",
+        help="The course to upload to, by number (the courses command lists them)",
     )
     return parser
 

@@ -10,23 +10,36 @@ from pathlib import Path
 from . import lingq_api, upload
 from .errors import WorkflowError
 from .lingq_api import find_api_key
-from .settings import CONFIG_FILENAME, PROJECT_DIR, language_argument, load_settings
+from .settings import CONFIG_FILENAME, PROJECT_DIR, command_name, language_argument, load_settings
 from .upload import DEFAULT_REQUEST_MB, MIB, Target
 
 
 def _prog(command: str) -> str:
     """The program name for --help: the launcher's name, if it was started by one."""
-    return f"{os.environ.get('LINGQ_VIDEOS_COMMAND', 'python3 -m lingq_videos')} {command}"
+    return f"{command_name()} {command}"
 
 
 def build_upload_parser() -> argparse.ArgumentParser:
     """Define the options of the upload command."""
+    prog = _prog("upload")
     parser = argparse.ArgumentParser(
-        prog=_prog("upload"),
+        prog=prog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Upload the MP3/SRT pairs of a finished playlist or batch folder to LingQ "
-        "as the lessons of a course. Lessons already in the course are skipped. The API key "
-        f"comes from the LINGQ_API_KEY environment variable, or api_key under [lingq] in "
-        f"{CONFIG_FILENAME}.",
+        "as the lessons of a course,\neach with its YouTube video. Lessons already in the course "
+        "are skipped, so it is safe to run again.\n\nThe API key comes from the LINGQ_API_KEY "
+        f"environment variable, or api_key under [lingq] in {CONFIG_FILENAME}.",
+        epilog=f"""examples:
+  # see what would be sent, without sending anything
+  {prog} 'My Playlist__PLAYLIST_ID' --dry-run
+
+  # upload to a course named like the folder (made if you don't have one)
+  {prog} 'My Playlist__PLAYLIST_ID'
+
+  # add the next 10 lessons to a course you already have
+  {prog} 'My Playlist__PLAYLIST_ID' --course-id 123456 -n 10
+
+Find a course's number with: {command_name()} courses""",
     )
     parser.add_argument(
         "folder",
@@ -42,7 +55,7 @@ def build_upload_parser() -> argparse.ArgumentParser:
         "--course-id",
         type=int,
         metavar="ID",
-        help="The course to upload to, by number (see the courses command)",
+        help="The course to upload to, by number (the courses command lists them)",
     )
     parser.add_argument(
         "--language",
@@ -161,10 +174,19 @@ def upload_command(argv: list[str]) -> int:
 
 def build_courses_parser() -> argparse.ArgumentParser:
     """Define the options of the courses command."""
+    prog = _prog("courses")
     parser = argparse.ArgumentParser(
-        prog=_prog("courses"),
-        description="List your LingQ courses and their numbers, for the --course-id option. "
-        "The API key comes from LINGQ_API_KEY or [lingq] in config.ini.",
+        prog=prog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="List your LingQ courses and their numbers, for the --course-id option.\n\n"
+        f"The API key comes from the LINGQ_API_KEY environment variable, or api_key under "
+        f"[lingq] in {CONFIG_FILENAME}.",
+        epilog=f"""examples:
+  # all your courses in the default language
+  {prog}
+
+  # the Spanish courses with "spanish" in the title
+  {prog} spanish -l es""",
     )
     parser.add_argument("search", nargs="?", help="Only courses whose title contains this")
     parser.add_argument(
