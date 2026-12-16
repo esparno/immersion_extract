@@ -559,7 +559,9 @@ class CourseContentsTests(unittest.TestCase):
 
 class HelperTests(unittest.TestCase):
     def video_folder(self, report, with_files=True):
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory())) / "Video__abc"
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)  # (enterContext needs Python 3.11; CI also runs 3.10)
+        directory = Path(temporary.name) / "Video__abc"
         (directory / "Extras").mkdir(parents=True)
         (directory / "Extras" / "report.json").write_text(json.dumps(report))
         if with_files:
