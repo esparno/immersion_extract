@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import os
 import configparser
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,13 +21,6 @@ from .languages import (
 
 # The folder holding config.ini and youtube_urls.txt.
 PROJECT_DIR = Path(__file__).resolve().parent.parent
-
-
-def command_name() -> str:
-    """The name the program is run as, for help messages: the installed command's name."""
-    return os.environ.get("LINGQ_VIDEOS_COMMAND", "python3 -m lingq_videos")
-
-
 # Optional settings file in the project folder; see config.example.ini.
 CONFIG_FILENAME = "config.ini"
 DEFAULT_OUTPUT_DIR = "~/Lingq_Videos"
@@ -113,6 +106,11 @@ class Options:
     def __post_init__(self) -> None:
         if self.profile is None:
             object.__setattr__(self, "profile", default_profile(self.language))
+
+
+def command_name() -> str:
+    """The name the program is run as, for help messages: the installed command's name."""
+    return os.environ.get("LINGQ_VIDEOS_COMMAND", "python3 -m lingq_videos")
 
 
 def language_argument(value: str) -> str:

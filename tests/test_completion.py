@@ -1,5 +1,6 @@
 """Tests for the zsh tab completion file, which has to list what the program really accepts."""
 
+import functools
 import re
 import shlex
 import shutil
@@ -16,9 +17,16 @@ COMPLETION = ROOT / "completions" / "_immersion-extract"
 BASH_COMPLETION = ROOT / "completions" / "immersion-extract.bash"
 
 
+@functools.cache
+def text_of(path):
+    """A file's text, read once."""
+    return path.read_text(encoding="utf-8")
+
+
+@functools.cache
 def sections():
-    """The completion file's functions by name, each as its text."""
-    text = COMPLETION.read_text(encoding="utf-8")
+    """The zsh completion file's functions by name, each as its text."""
+    text = text_of(COMPLETION)
     starts = [(m.group(1), m.start()) for m in re.finditer(r"^(_[\w-]+)\(\) \{", text, re.M)]
     ends = [start for _, start in starts[1:]] + [len(text)]
     return {name: text[start:end] for (name, start), end in zip(starts, ends, strict=True)}
@@ -85,7 +93,7 @@ class CompletionFileTests(unittest.TestCase):
 
 def bash_variable(name):
     """The words in one of the bash completion file's lists, such as the options of a command."""
-    match = re.search(rf'^{name}="([^"]*)"', BASH_COMPLETION.read_text(encoding="utf-8"), re.M)
+    match = re.search(rf'^{name}="([^"]*)"', text_of(BASH_COMPLETION), re.M)
     assert match, name
     return set(match.group(1).split())
 
@@ -122,7 +130,7 @@ class BashCompletionFileTests(unittest.TestCase):
                 )
 
     def test_fixed_choices_are_all_listed_on_their_option(self):
-        text = BASH_COMPLETION.read_text(encoding="utf-8")
+        text = text_of(BASH_COMPLETION)
         for action in cli.build_parser()._actions:
             if not action.choices or not action.option_strings:
                 continue
@@ -135,16 +143,16 @@ class BashCompletionFileTests(unittest.TestCase):
                     self.assertIn(choice, line)
 
     def test_the_language_suggestions_are_the_same_as_in_the_zsh_file(self):
-        zsh = re.search(r"local -a codes=\(([^)]*)\)", COMPLETION.read_text(encoding="utf-8"))
+        zsh = re.search(r"local -a codes=\(([^)]*)\)", text_of(COMPLETION))
         bash = re.search(
             r'-l \| --language\) COMPREPLY=.*?-W "([^"]*)"',
-            BASH_COMPLETION.read_text(encoding="utf-8"),
+            text_of(BASH_COMPLETION),
         )
 
         self.assertEqual(zsh.group(1).split(), bash.group(1).split())
 
     def test_the_commands_are_offered_as_the_first_word(self):
-        text = BASH_COMPLETION.read_text(encoding="utf-8")
+        text = text_of(BASH_COMPLETION)
 
         self.assertIn('-W "upload courses"', text)
 

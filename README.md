@@ -462,6 +462,8 @@ The code is in the `lingq_videos/` package, one module per job:
 | `macwhisper.py` | Running MacWhisper and reading its output |
 | `subtitles.py`, `grouping.py`, `quality.py` | Reading, joining and checking subtitles |
 | `names.py` | Short, unique file names that fit LingQ's title limit |
+| `renaming.py` | Giving a bulk run's files their final, shortened names at the end of the run |
+| `languages.py` | Language codes and the per-language settings in `config.ini` |
 | `upload.py` | Reading a folder into lessons, planning what the course still needs, sending it and adding YouTube links |
 | `autoupload.py` | Uploading as part of a download run: the first line, the course check, and what gets sent |
 | `lingq_api.py` | Talking to LingQ: the API key, courses, lessons and the import request |
