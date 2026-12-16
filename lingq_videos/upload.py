@@ -490,8 +490,8 @@ def _read_course_when_split(key: str, target: Target, sent: list[Lesson]) -> lis
     stopped changing. A course with nothing split is read once, with no waiting.
     """
     lessons = lingq_api.list_course_lessons(key, target.language, target.course_id)
-    seen: dict[str, int] | None = None
-    for wait in (*SPLIT_WAITS, None):
+    seen: dict[str, int] | None = None  # the parts of each lesson at the look before
+    for wait in SPLIT_WAITS:
         counts = {
             x.title: len([c for c in lessons if is_split_part(c.title, x.title)]) for x in sent
         }
@@ -500,14 +500,12 @@ def _read_course_when_split(key: str, target: Target, sent: list[Lesson]) -> lis
         if counts == seen and 1 not in counts.values():
             return lessons  # the same as the last look, and no lesson shows a lone part
         seen = counts
-        if wait is None:
-            return lessons  # still changing, but that is long enough to wait
         lingq_api.pause(wait)
         try:
             lessons = lingq_api.list_course_lessons(key, target.language, target.course_id)
         except WorkflowError:
             return lessons  # keep the last good look
-    return lessons
+    return lessons  # still changing after the last wait: use what is there
 
 
 def _stale_in_library(key: str, language: str, expected: dict[int, str]) -> dict[int, str]:
@@ -725,7 +723,7 @@ def print_summary(
         print(f"Notes from LingQ ({len(result.notes)}):")
         for note in result.notes:
             print(f"  {note}")
-    already_there = len(result.skipped) - len(result.left_out)
+    already_there = sum(1 for _, why in result.skipped if why == ALREADY_THERE)
     if already_there:  # one line however many: each was named as it was skipped
         lessons = "1 lesson" if already_there == 1 else f"{already_there} lessons"
         print(f"Skipped ({ALREADY_THERE}): {lessons}.")
