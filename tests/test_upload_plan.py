@@ -449,10 +449,10 @@ class SummaryTests(unittest.TestCase):
             upload.print_summary(result, target)
         return out.getvalue()
 
-    def test_the_summary_lists_everything_not_uploaded_with_the_reason(self):
+    def test_the_summary_lists_what_went_wrong_with_the_reason(self):
         result = upload.Result(
             uploaded=["Uno"],
-            skipped=[("Dos", "already in the course")],
+            skipped=[("Dos", "too big for one request")],
             failed=[("Tres", "bad subtitles")],
             left_for_later=4,
         )
@@ -462,8 +462,35 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("Uploaded 1 lessons to LingQ.", text)
         self.assertIn("4 more are left for the next run (limit).", text)
         self.assertIn("Not uploaded or not finished (2):", text)
-        self.assertIn("  Dos: already in the course", text)
+        self.assertIn("  Dos: too big for one request", text)
         self.assertIn("  Tres: bad subtitles", text)
+
+    def test_lessons_already_in_the_course_are_one_line_however_many_there_are(self):
+        skipped = [(f"Episodio {i}", "already in the course") for i in range(48)]
+
+        text = self.summary(upload.Result(skipped=skipped))
+
+        self.assertIn("Skipped (already in the course): 48 lessons.", text)
+        self.assertNotIn("Episodio", text)
+        self.assertNotIn("Not uploaded or not finished", text)
+
+    def test_one_lesson_already_in_the_course_is_said_in_the_singular(self):
+        text = self.summary(upload.Result(skipped=[("Uno", "already in the course")]))
+
+        self.assertIn("Skipped (already in the course): 1 lesson.", text)
+
+    def test_lessons_already_there_are_not_counted_among_the_problems(self):
+        result = upload.Result(
+            skipped=[("Uno", "already in the course"), ("Dos", "already in the course")],
+            failed=[("Tres", "bad subtitles")],
+        )
+
+        text = self.summary(result)
+
+        self.assertIn("Skipped (already in the course): 2 lessons.", text)
+        self.assertIn("Not uploaded or not finished (1):", text)  # only the real problem
+        self.assertNotIn("  Uno", text)
+        self.assertIn("Finished with problems: 1 could not be done", text)
 
     def test_a_clean_upload_has_no_list(self):
         self.assertNotIn("Not uploaded", self.summary(upload.Result(uploaded=["Uno"])))

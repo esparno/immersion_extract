@@ -33,6 +33,7 @@ LIBRARY_POLL_SECONDS = 5.0  # how often to look at the library listing while wai
 LIBRARY_WAIT_SECONDS = 30.0  # how long to wait for it to show a new title before nudging it
 LIBRARY_NUDGE_SECONDS = 10.0  # between renaming a lesson away and renaming it back
 LIBRARY_NUDGE_SUFFIX = " (renaming)"  # what the title briefly ends with while it is nudged
+SPLIT_WAITS = (2.0, 4.0, 8.0, 16.0, 30.0)  # seconds between looks at the course for split parts
 
 
 @dataclass(frozen=True)
@@ -458,7 +459,13 @@ def _note_changes(
     if parts and (got is None or is_split_part(got.title, lesson.title)):
         result.split_lessons += 1
         result.extra_parts += len(parts) - 1
-        result.notes.append(f"LingQ split {lesson.title!r} into {len(parts)} lessons")
+        if len(parts) == 1:  # a split lesson has two parts or more, so the rest are still coming
+            result.notes.append(
+                f"LingQ had made only the first part of {lesson.title!r} when the course was last "
+                "read; its other parts have no video yet (run with --upload-all later to add it)"
+            )
+        else:
+            result.notes.append(f"LingQ split {lesson.title!r} into {len(parts)} lessons")
         return None
     if got is None or lesson_id is None or same_title(got.title, lesson.title):
         return None
@@ -472,6 +479,35 @@ def _note_changes(
         text += f"; could not rename it: {exc}"
     result.notes.append(text)
     return renamed
+
+
+def _read_course_when_split(key: str, target: Target, sent: list[Lesson]) -> list[CourseLesson]:
+    """The course's lessons, read again until the parts of each split lesson have appeared.
+
+    LingQ makes a split lesson's parts one after another, so just after an import the last
+    lessons may show only their first part. A split lesson has at least two parts, so the
+    course is read again until no lesson shows a lone part and the number of parts of each has
+    stopped changing. A course with nothing split is read once, with no waiting.
+    """
+    lessons = lingq_api.list_course_lessons(key, target.language, target.course_id)
+    seen: dict[str, int] | None = None
+    for wait in (*SPLIT_WAITS, None):
+        counts = {
+            x.title: len([c for c in lessons if is_split_part(c.title, x.title)]) for x in sent
+        }
+        if not any(counts.values()):
+            return lessons  # nothing was split
+        if counts == seen and 1 not in counts.values():
+            return lessons  # the same as the last look, and no lesson shows a lone part
+        seen = counts
+        if wait is None:
+            return lessons  # still changing, but that is long enough to wait
+        lingq_api.pause(wait)
+        try:
+            lessons = lingq_api.list_course_lessons(key, target.language, target.course_id)
+        except WorkflowError:
+            return lessons  # keep the last good look
+    return lessons
 
 
 def _stale_in_library(key: str, language: str, expected: dict[int, str]) -> dict[int, str]:
@@ -593,7 +629,7 @@ def _after_import(
     in_course: list[CourseLesson] = []
     unreadable = None
     try:
-        in_course = lingq_api.list_course_lessons(key, target.language, target.course_id)
+        in_course = _read_course_when_split(key, target, [lesson for lesson, _ in accepted])
     except WorkflowError as exc:
         unreadable = f"could not read the course's lessons: {exc}"
     by_id = {c.id: c for c in in_course}
@@ -689,7 +725,11 @@ def print_summary(
         print(f"Notes from LingQ ({len(result.notes)}):")
         for note in result.notes:
             print(f"  {note}")
-    not_uploaded = result.skipped + result.failed
+    already_there = len(result.skipped) - len(result.left_out)
+    if already_there:  # one line however many: each was named as it was skipped
+        lessons = "1 lesson" if already_there == 1 else f"{already_there} lessons"
+        print(f"Skipped ({ALREADY_THERE}): {lessons}.")
+    not_uploaded = result.left_out + result.failed
     if not_uploaded:
         print(f"Not uploaded or not finished ({len(not_uploaded)}):")
         for title, why in not_uploaded:

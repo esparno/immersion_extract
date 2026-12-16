@@ -57,6 +57,8 @@ class FakeLingQ:
         self.reply_text = None  # when set, sent as the reply to an import instead of the usual
         self.title_by_position = False  # LingQ gives lesson N the title that was sent as N
         self.splits = set()  # titles of lessons that LingQ splits into two parts
+        self.late_parts = {}  # split title: course listings before its second part appears
+        self.waiting_parts = []  # second parts still being made: course, title, listings left
         self.retitled = {}  # sent title: the title LingQ gives the lesson instead
         self.shuffle_reply = False  # answer with the lessons in the other order
         self.delay = 0.0  # seconds an import takes to answer
@@ -99,6 +101,8 @@ class FakeLingQ:
                 ):
                     if not owner.course(int(listed[1])):
                         return self.reply({}, 404)
+                    if start == 0:  # a new look at the course: parts being made get closer
+                        owner.make_waiting_parts(int(listed[1]))
                     rows = [
                         {"id": x["id"], "title": x["title"], "videoUrl": x["video"]}
                         for x in owner.lessons
@@ -172,7 +176,12 @@ class FakeLingQ:
                     elif item["title"] in owner.splits:  # a long lesson becomes two
                         title = item["title"]
                         lesson["id"] = owner.add_lesson(course_id, f"1: {title}")
-                        owner.add_lesson(course_id, f"2: {title}")
+                        if title in owner.late_parts:  # the second part is made a little later
+                            owner.waiting_parts.append(
+                                [course_id, f"2: {title}", owner.late_parts[title]]
+                            )
+                        else:
+                            owner.add_lesson(course_id, f"2: {title}")
                     else:  # a lesson can end up under another title than the one it was sent with
                         title = owner.retitled.get(item["title"], item["title"])
                         lesson["id"] = owner.add_lesson(course_id, title)
@@ -205,6 +214,17 @@ class FakeLingQ:
         lesson = {"id": 48000000 + len(self.lessons), "course": course_id, "title": title}
         self.lessons.append(lesson | {"video": video, "library": title})
         return lesson["id"]
+
+    def make_waiting_parts(self, course_id):
+        """Each look at a course brings its unfinished parts a step closer to appearing."""
+        for waiting in list(self.waiting_parts):
+            if waiting[0] != course_id:
+                continue
+            if waiting[2] <= 0:
+                self.add_lesson(course_id, waiting[1])
+                self.waiting_parts.remove(waiting)
+            else:
+                waiting[2] -= 1
 
     def course_for(self, fields):
         """The course an import goes to: the one named by number, or a new one made now."""

@@ -1,12 +1,15 @@
 """Tests for when LingQ changes what was sent: splitting long lessons, giving other titles."""
 
 import json
+import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fake_lingq import COURSE_ID, TWO_PER_REQUEST, UploadTestCase
 
 from lingq_videos import upload, youtube
+from lingq_videos.errors import WorkflowError
 from lingq_videos.lingq_api import CourseLesson
 
 WATCH = "https://www.youtube.com/watch?v="
@@ -249,6 +252,119 @@ class LibraryTitleTests(UploadTestCase):
 
         self.assertIn("could not check LingQ's library listing", result.stdout)
         self.assertEqual(self.title_updates(), ["Tres"])  # the rename itself still happened
+
+
+class LateSplitPartTests(UploadTestCase):
+    """LingQ makes a split lesson's parts one after another, so a part can appear late."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_folder(["Uno", "Dos", "Tres"])
+        self.lingq.splits = {"Tres"}
+
+    def videos(self):
+        return {x["title"]: x["video"] for x in self.lingq.lessons if x["course"] == COURSE_ID}
+
+    def course_listings(self):
+        return [
+            g for g, _ in self.lingq.gets if re.search(r"/collections/\d+/lessons/\?page=1&", g)
+        ]
+
+    def test_a_second_part_that_appears_after_the_first_look_still_gets_the_video(self):
+        self.lingq.late_parts = {"Tres": 1}  # missing from the first look at the course
+
+        result = self.upload(self.folder)
+
+        videos = self.videos()
+        self.assertEqual(videos["1: Tres"], f"{WATCH}vid002")
+        self.assertEqual(videos["2: Tres"], f"{WATCH}vid002")
+        self.assertIn("LingQ split 'Tres' into 2 lessons", result.stdout)
+        self.assertNotIn("into 1 lessons", result.stdout)
+        self.assertNotIn("no YouTube video", result.stdout)
+        self.assertEqual(result.returncode, 0)
+
+    def test_it_keeps_looking_while_the_parts_are_still_appearing(self):
+        self.lingq.late_parts = {"Tres": 3}
+
+        result = self.upload(self.folder)
+
+        self.assertEqual(self.videos()["2: Tres"], f"{WATCH}vid002")
+        self.assertNotIn("no YouTube video", result.stdout)
+
+    def test_a_part_that_never_appears_is_a_note_not_a_failure(self):
+        self.lingq.late_parts = {"Tres": 10**6}
+
+        result = self.upload(self.folder)
+
+        self.assertEqual(self.videos()["1: Tres"], f"{WATCH}vid002")
+        self.assertIn("only the first part of 'Tres'", result.stdout)
+        self.assertNotIn("into 1 lessons", result.stdout)
+        self.assertNotIn("LINK NOT ADDED", result.stdout)
+        self.assertEqual(result.returncode, 0)
+
+    def test_a_course_with_nothing_split_is_read_once(self):
+        self.lingq.splits = set()
+
+        self.upload(self.folder)
+
+        self.assertEqual(len(self.course_listings()), 1)
+
+    def test_a_split_that_is_already_complete_costs_only_one_more_look(self):
+        self.upload(self.folder)
+
+        self.assertEqual(len(self.course_listings()), 2)  # one to see it, one to be sure
+
+
+class ReadCourseWhenSplitTests(unittest.TestCase):
+    """What the course read does when parts appear, with the reads and waits faked."""
+
+    def read(self, listings):
+        lesson = upload.Lesson("Tres", Path(), Path())
+        target = upload.Target("es", 5, "Curso")
+        with (
+            mock.patch.object(upload.lingq_api, "list_course_lessons", side_effect=listings) as lst,
+            mock.patch.object(upload.lingq_api, "pause") as pause,
+        ):
+            lessons = upload._read_course_when_split("key", target, [lesson])
+        return lessons, lst.call_count, pause.call_args_list
+
+    def parts(self, count):
+        return [CourseLesson(i, f"{i}: Tres", None) for i in range(1, count + 1)]
+
+    def test_a_course_with_no_split_lessons_is_read_once_without_waiting(self):
+        other = [CourseLesson(1, "Tres", None)]
+
+        lessons, reads, pauses = self.read([other])
+
+        self.assertEqual((lessons, reads, pauses), (other, 1, []))
+
+    def test_a_lone_first_part_is_read_again_until_the_parts_stop_changing(self):
+        lessons, reads, pauses = self.read([self.parts(1), self.parts(2), self.parts(2)])
+
+        self.assertEqual((len(lessons), reads), (2, 3))
+        self.assertEqual(len(pauses), 2)
+
+    def test_two_parts_are_confirmed_by_one_more_look(self):
+        lessons, reads, _ = self.read([self.parts(2), self.parts(2)])
+
+        self.assertEqual((len(lessons), reads), (2, 2))
+
+    def test_a_third_part_that_appears_late_is_noticed(self):
+        lessons, reads, _ = self.read([self.parts(2), self.parts(3), self.parts(3)])
+
+        self.assertEqual((len(lessons), reads), (3, 3))
+
+    def test_it_gives_up_after_the_waits_and_returns_the_last_look(self):
+        waits = len(upload.SPLIT_WAITS)
+
+        lessons, reads, pauses = self.read([self.parts(1)] * (waits + 1))
+
+        self.assertEqual((len(lessons), reads, len(pauses)), (1, waits + 1, waits))
+
+    def test_a_failed_look_keeps_the_last_good_one(self):
+        lessons, reads, _ = self.read([self.parts(1), WorkflowError("LingQ is busy")])
+
+        self.assertEqual((len(lessons), reads), (1, 2))
 
 
 class SplitLessonTests(UploadTestCase):

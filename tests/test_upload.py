@@ -56,7 +56,7 @@ class UploadTests(UploadTestCase):
         self.assertEqual(second["lessons"][0]["pos"], 1)  # numbered within the request
         self.assertIn("existing course 777, 2 lessons", result.stdout)
 
-    def test_lessons_already_in_the_course_are_skipped_with_a_message_and_listed_at_the_end(self):
+    def test_lessons_already_in_the_course_are_skipped_with_a_message_and_counted_at_the_end(self):
         self.make_folder(["Uno", "Dos"])
         self.upload(self.folder)
 
@@ -66,8 +66,9 @@ class UploadTests(UploadTestCase):
         self.assertIn("Skipped (already in the course): Uno", result.stdout)
         self.assertIn("Skipped (already in the course): Dos", result.stdout)
         end = result.stdout.split("Uploaded 0 lessons")[1]
-        self.assertIn("Not uploaded or not finished (2):", end)
-        self.assertIn("  Uno: already in the course", end)
+        self.assertIn("Skipped (already in the course): 2 lessons.", end)
+        self.assertNotIn("Uno", end)  # the end says how many, not which
+        self.assertNotIn("Not uploaded or not finished", end)  # nothing went wrong
 
     def test_lessons_deleted_in_lingq_are_uploaded_again_because_nothing_is_kept_locally(self):
         self.make_folder(["Uno", "Dos"])
