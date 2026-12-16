@@ -278,12 +278,17 @@ def get_playlist_info(url: str, cookies: list[str]) -> tuple[dict[str, Any], lis
             {
                 "id": video_id,
                 "title": clean_title(entry.get("title"), f"Video {video_id}"),
-                "url": f"https://www.youtube.com/watch?v={quote(video_id)}",
+                "url": watch_link(video_id),
             }
         )
     if not entries:
         raise WorkflowError("The playlist contains no usable video entries")
     return info, entries
+
+
+def watch_link(video_id: str) -> str:
+    """The plain YouTube link for a video ID."""
+    return f"https://www.youtube.com/watch?v={quote(video_id)}"
 
 
 def video_id_from_url(url: str) -> str | None:

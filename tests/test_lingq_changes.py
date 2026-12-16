@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fake_lingq import COURSE_ID, TWO_PER_REQUEST, UploadTestCase
 
-from lingq_videos import upload
+from lingq_videos import upload, youtube
 from lingq_videos.lingq_api import CourseLesson
 
 WATCH = "https://www.youtube.com/watch?v="
@@ -300,7 +300,7 @@ class SplitLessonTests(UploadTestCase):
 
 class ReplyOutcomeTests(unittest.TestCase):
     def sent(self, *titles):
-        return [(i, a_lesson(t)) for i, t in enumerate(titles, 1)]
+        return [a_lesson(t) for t in titles]
 
     def test_each_lesson_is_matched_by_its_position_and_carries_its_number(self):
         reply = {
@@ -365,6 +365,14 @@ class SplitTitleTests(unittest.TestCase):
     def test_a_title_with_regex_characters_is_matched_literally(self):
         self.assertTrue(upload.is_split_part("2: ¿Qué (es) esto?", "¿Qué (es) esto?"))
 
+    def test_the_title_a_part_was_split_from_is_what_follows_the_number(self):
+        self.assertEqual(upload.split_title("1: 10. La Guerra Fría"), "10. La Guerra Fría")
+        self.assertEqual(upload.split_title("12: ¿Qué (es) esto?"), "¿Qué (es) esto?")
+
+    def test_a_title_that_is_not_a_part_name_has_no_original(self):
+        for title in ("Largo", "a: Largo", "1:Largo", "10. La Guerra Fría"):
+            self.assertIsNone(upload.split_title(title), title)
+
 
 class PlanWithSplitPartsTests(unittest.TestCase):
     def plan(self, lessons, in_course):
@@ -412,3 +420,11 @@ class PlanWithSplitPartsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WatchLinkTests(unittest.TestCase):
+    def test_a_video_id_becomes_the_plain_watch_link(self):
+        self.assertEqual(youtube.watch_link("abc_-123"), "https://www.youtube.com/watch?v=abc_-123")
+
+    def test_the_link_reads_back_to_the_same_id(self):
+        self.assertEqual(youtube.video_id_from_url(youtube.watch_link("abc_-123")), "abc_-123")

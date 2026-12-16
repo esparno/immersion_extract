@@ -269,6 +269,7 @@ class MultipartBody(io.RawIOBase):
         return True
 
     def readinto(self, buffer: Any) -> int:
+        """Fill the buffer from the current chunk (text or file), moving on when it runs out."""
         while self._index < len(self._chunks):
             chunk = self._chunks[self._index]
             if isinstance(chunk, Path):

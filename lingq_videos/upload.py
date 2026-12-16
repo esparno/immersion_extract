@@ -31,6 +31,8 @@ MAX_COURSE_TITLE_BYTES = naming.MAX_NAME_BYTES  # a guess: LingQ limits lesson t
 ALREADY_THERE = "already in the course"  # why a lesson isn't sent when the course has it
 LIBRARY_POLL_SECONDS = 5.0  # how often to look at the library listing while waiting for it
 LIBRARY_WAIT_SECONDS = 30.0  # how long to wait for it to show a new title before nudging it
+LIBRARY_NUDGE_SECONDS = 10.0  # between renaming a lesson away and renaming it back
+LIBRARY_NUDGE_SUFFIX = " (renaming)"  # what the title briefly ends with while it is nudged
 
 
 @dataclass(frozen=True)
@@ -46,9 +48,6 @@ class Lesson:
     def size(self) -> int:
         """The bytes the pair adds to a request."""
         return self.audio.stat().st_size + self.subtitles.stat().st_size
-
-
-PlacedLesson = tuple[int, Lesson]  # a lesson and its position in the course (1 is first)
 
 
 @dataclass
@@ -81,6 +80,15 @@ class MissingLink:
 
 
 @dataclass(frozen=True)
+class VideoJob:
+    """A lesson whose YouTube video is to be put on lessons of the course."""
+
+    lesson: Lesson
+    ids: list[int]  # the course lessons that get the video (a split lesson has several)
+    problem: str | None = None  # why it can't be done, if it can't
+
+
+@dataclass(frozen=True)
 class Outcome:
     """What LingQ did with one lesson of an import request."""
 
@@ -92,7 +100,7 @@ class Outcome:
 class UploadPlan:
     """What an upload will send, and what it leaves alone."""
 
-    requests: list[list[PlacedLesson]]  # the lessons to send, grouped into requests
+    requests: list[list[Lesson]]  # the lessons to send, grouped into requests
     skipped: list[tuple[str, str]] = field(default_factory=list)  # (title, why it isn't sent)
     left_for_later: int = 0  # lessons not sent this time because of the limit
     missing_link: list[MissingLink] = field(default_factory=list)  # in the course, no video yet
@@ -202,7 +210,7 @@ def _video_ids_in_order(folder: Path) -> list[str]:
 def watch_url(url: str) -> str | None:
     """A YouTube link in the plain form LingQ shows, or None if it has no video ID."""
     video_id = youtube.video_id_from_url(url)
-    return f"https://www.youtube.com/watch?v={video_id}" if video_id else None
+    return youtube.watch_link(video_id) if video_id else None
 
 
 def find_links(folder: Path, titles: set[str]) -> dict[str, str]:
@@ -217,7 +225,7 @@ def find_links(folder: Path, titles: set[str]) -> dict[str, str]:
     names = read_saved_json(folder / EXTRAS_FOLDER / "filenames.json")
     for video_id in _video_ids_in_order(folder):
         if names.get(video_id) in titles:
-            links[names[video_id]] = f"https://www.youtube.com/watch?v={video_id}"
+            links[names[video_id]] = youtube.watch_link(video_id)
     older_list = folder / "playlist_episodes.txt"
     if older_list.is_file():
         renamed = read_saved_json(folder / "rename_map.json").get("original_to_new", {})
@@ -279,16 +287,17 @@ def find_lessons(folder: Path) -> tuple[list[Lesson], list[str]]:
     return lessons, notes
 
 
-def group_into_requests(lessons: list[PlacedLesson], max_bytes: int) -> list[list[PlacedLesson]]:
+def group_into_requests(lessons: list[Lesson], max_bytes: int) -> list[list[Lesson]]:
     """Group lessons into requests, each as many lessons as fit in max_bytes."""
-    requests: list[list[PlacedLesson]] = []
+    requests: list[list[Lesson]] = []
     size = 0
-    for placed in lessons:
-        if not requests or size + placed[1].size > max_bytes:
+    for lesson in lessons:
+        lesson_size = lesson.size
+        if not requests or size + lesson_size > max_bytes:
             requests.append([])
             size = 0
-        requests[-1].append(placed)
-        size += placed[1].size
+        requests[-1].append(lesson)
+        size += lesson_size
     return requests
 
 
@@ -301,9 +310,15 @@ def same_title(first: str, second: str) -> bool:
     return tidy(first) == tidy(second)
 
 
-def is_split_part(course_title: str, title: str) -> bool:
-    """True if LingQ named a lesson "N: title", as it does for each part of a lesson it splits."""
-    return re.fullmatch(rf"\d+: {re.escape(title)}", course_title) is not None
+def split_title(listed: str) -> str | None:
+    """The title a lesson was split from, if LingQ named it "N: title" as it does each part."""
+    match = re.fullmatch(r"\d+: (.+)", listed)
+    return match[1] if match else None
+
+
+def is_split_part(listed: str, title: str) -> bool:
+    """True if a course lesson's title is one part of the lesson with this title."""
+    return split_title(listed) == title
 
 
 def _lessons_named(
@@ -358,9 +373,9 @@ def make_plan(
     lesson that is there without its video is listed so the video can be added. A lesson
     whose title is taken by a different video is sent under its video ID too.
     """
-    to_send: list[PlacedLesson] = []
+    to_send: list[Lesson] = []
     plan = UploadPlan(requests=[])
-    for position, lesson in enumerate(lessons, 1):
+    for lesson in lessons:
         exact, parts = _lessons_named(in_course, lesson.title)
         if _different_video(exact + parts, lesson):
             lesson = with_video_id(lesson)
@@ -378,7 +393,7 @@ def make_plan(
                 )
             )
         else:
-            to_send.append((position, lesson))
+            to_send.append(lesson)
     if limit and len(to_send) > limit:
         plan.left_for_later = len(to_send) - limit
         to_send = to_send[:limit]
@@ -386,7 +401,7 @@ def make_plan(
     return plan
 
 
-def reply_outcomes(reply: dict[str, Any], sent: list[PlacedLesson]) -> list[Outcome]:
+def reply_outcomes(reply: dict[str, Any], sent: list[Lesson]) -> list[Outcome]:
     """What LingQ did with each lesson sent: refused or accepted, and its number if accepted.
 
     A reply entry carries the lesson's number within the request (1 for the first lesson
@@ -394,11 +409,11 @@ def reply_outcomes(reply: dict[str, Any], sent: list[PlacedLesson]) -> list[Outc
     numbers, the order is used if the counts agree, and then the title.
     """
     returned = [i for i in reply.get("lessons") or [] if isinstance(i, dict)]
-    by_position = {i["pos"]: i for i in returned if isinstance(i.get("pos"), int)}
+    by_number = {i["pos"]: i for i in returned if isinstance(i.get("pos"), int)}
     by_title = {str(i.get("title")): i for i in returned}
     outcomes = []
-    for index, (_, lesson) in enumerate(sent):
-        item = by_position.get(index + 1)
+    for index, lesson in enumerate(sent):
+        item = by_number.get(index + 1)
         if item is None and len(returned) == len(sent):
             item = returned[index]
         if item is None:
@@ -413,9 +428,9 @@ def reply_outcomes(reply: dict[str, Any], sent: list[PlacedLesson]) -> list[Outc
     return outcomes
 
 
-def _send_request(key: str, target: Target, sent: list[PlacedLesson]) -> dict[str, Any]:
+def _send_request(key: str, target: Target, sent: list[Lesson]) -> dict[str, Any]:
     """Send one import request; a request that is too large gets advice on what to change."""
-    lessons = [(lesson.title, lesson.audio, lesson.subtitles) for _, lesson in sent]
+    lessons = [(lesson.title, lesson.audio, lesson.subtitles) for lesson in sent]
     try:
         return lingq_api.send_import(key, target.language, target.course_id, target.title, lessons)
     except RequestTooLargeError as exc:
@@ -462,6 +477,7 @@ def _note_changes(
 def _stale_in_library(key: str, language: str, expected: dict[int, str]) -> dict[int, str]:
     """The lessons whose title in LingQ's library listing is not the expected one."""
     shown = lingq_api.library_titles(key, language, set(expected))
+    # A lesson the listing doesn't show at all can't be checked, so it isn't called stale.
     return {i: t for i, t in expected.items() if i in shown and not same_title(shown[i], t)}
 
 
@@ -492,10 +508,11 @@ def _settle_library_titles(
         if stale:
             print(f"Waiting for LingQ's library to show {len(stale)} new titles", flush=True)
             stale = _wait_for_library(key, target.language, stale)
-        nudged = dict(stale)
+        nudged = dict(stale)  # the lessons that needed it, for the notes at the end
         for lesson_id, title in stale.items():
-            lingq_api.set_lesson_title(key, target.language, lesson_id, f"{title} (renaming)")
-            lingq_api.pause(10.0)
+            nudged_title = title + LIBRARY_NUDGE_SUFFIX
+            lingq_api.set_lesson_title(key, target.language, lesson_id, nudged_title)
+            lingq_api.pause(LIBRARY_NUDGE_SECONDS)
             lingq_api.set_lesson_title(key, target.language, lesson_id, title)
         if stale:
             stale = _wait_for_library(key, target.language, stale)
@@ -515,6 +532,49 @@ def _settle_library_titles(
             )
 
 
+def _new_lesson_job(
+    lesson: Lesson,
+    outcome: Outcome,
+    in_course: list[CourseLesson],
+    parts: list[CourseLesson],
+    unreadable: str | None,
+) -> VideoJob:
+    """Where a just-sent lesson's video goes: the number LingQ gave it, and any split parts."""
+    ids = [outcome.id] if outcome.id is not None else []
+    ids += [c.id for c in parts if c.id not in ids]
+    if ids:
+        return VideoJob(lesson, ids)
+    if unreadable:
+        return VideoJob(lesson, [], unreadable)
+    same = [c.id for c in in_course if c.title == lesson.title]  # no number in the reply
+    if len(same) == 1:
+        return VideoJob(lesson, same)
+    return VideoJob(
+        lesson, [], "more than one lesson has this title" if same else "not found in the course"
+    )
+
+
+def _add_videos(key: str, target: Target, jobs: list[VideoJob], result: Result) -> None:
+    """Put each lesson's YouTube video on its course lessons, reporting any that fail."""
+    wanted = [job for job in jobs if job.lesson.link]
+    if not wanted:
+        return
+    print(f"Adding YouTube videos to {len(wanted)} lessons", flush=True)
+    failures_before = len(result.failed)
+    for job in wanted:
+        try:
+            if job.problem or not job.ids:
+                raise WorkflowError(job.problem or "not found in the course")
+            for lesson_id in job.ids:
+                lingq_api.set_video_link(key, target.language, lesson_id, job.lesson.link or "")
+        except WorkflowError as exc:
+            print(f"  LINK NOT ADDED: {job.lesson.title}: {exc}", flush=True)
+            result.failed.append((job.lesson.title, f"link not added: {exc}"))
+    added = len(wanted) - (len(result.failed) - failures_before)
+    of = f" of {len(wanted)}" if added < len(wanted) else ""
+    print(f"Added videos to {added}{of} lessons.", flush=True)
+
+
 def _after_import(
     key: str,
     target: Target,
@@ -522,7 +582,7 @@ def _after_import(
     missing: list[MissingLink],
     result: Result,
 ) -> None:
-    """Note what LingQ changed, then put each lesson's YouTube video on it.
+    """Note what LingQ changed, put each lesson's YouTube video on it, and fix library titles.
 
     A lesson that was just sent is found by the number LingQ gave it, so a changed title
     doesn't matter; a split lesson's parts all get the video. A lesson that was already in
@@ -537,44 +597,25 @@ def _after_import(
     except WorkflowError as exc:
         unreadable = f"could not read the course's lessons: {exc}"
     by_id = {c.id: c for c in in_course}
-    renamed: dict[int, str] = {}
-    jobs: list[tuple[Lesson, list[int], str | None]] = []
+    renamed: dict[int, str] = {}  # lessons given back their title: number -> title
+    jobs: list[VideoJob] = []
     for lesson, outcome in accepted:
         parts = [c for c in in_course if is_split_part(c.title, lesson.title)]
         if renamed_lesson := _note_changes(key, target, lesson, outcome.id, by_id, parts, result):
             renamed[renamed_lesson[0]] = renamed_lesson[1]
-        ids = [outcome.id] if outcome.id is not None else []
-        ids += [c.id for c in parts if c.id not in ids]
-        problem = unreadable if not ids else None
-        if not ids and not unreadable:  # no number in the reply: find it by its title
-            same = [c.id for c in in_course if c.title == lesson.title]
-            ids = same if len(same) == 1 else []
-            problem = (
-                None
-                if ids
-                else ("more than one lesson has this title" if same else "not found in the course")
-            )
-        jobs.append((lesson, ids, problem))
-    jobs += [(m.lesson, [c.id for c in m.targets], m.problem) for m in missing]
-    wanted = [job for job in jobs if job[0].link]
-    if not wanted:
-        _settle_library_titles(key, target, renamed, result)
-        return
-    print(f"Adding YouTube videos to {len(wanted)} lessons", flush=True)
-    failures_before = len(result.failed)
-    for lesson, ids, problem in wanted:
-        try:
-            if problem or not ids:
-                raise WorkflowError(problem or "not found in the course")
-            for lesson_id in ids:
-                lingq_api.set_video_link(key, target.language, lesson_id, lesson.link or "")
-        except WorkflowError as exc:
-            print(f"  LINK NOT ADDED: {lesson.title}: {exc}", flush=True)
-            result.failed.append((lesson.title, f"link not added: {exc}"))
-    added = len(wanted) - (len(result.failed) - failures_before)
-    of = f" of {len(wanted)}" if added < len(wanted) else ""
-    print(f"Added videos to {added}{of} lessons.", flush=True)
+        jobs.append(_new_lesson_job(lesson, outcome, in_course, parts, unreadable))
+    jobs += [VideoJob(m.lesson, [c.id for c in m.targets], m.problem) for m in missing]
+    _add_videos(key, target, jobs, result)
     _settle_library_titles(key, target, renamed, result)
+
+
+def _made_course_id(reply: dict[str, Any]) -> int:
+    """The number of the course LingQ made, from the reply to the first request."""
+    made = reply.get("collection")
+    made = made.get("id") if isinstance(made, dict) else made
+    if not isinstance(made, int):
+        raise WorkflowError(f"LingQ did not say which course it made: {reply!r:.200}")
+    return made
 
 
 def run_upload(
@@ -604,13 +645,9 @@ def run_upload(
         print(f"Request {number}/{len(plan.requests)}: {len(sent)} lessons", flush=True)
         reply = _send_request(key, target, sent)
         if target.course_id is None:  # the first request made the course
-            made = reply.get("collection")
-            made = made.get("id") if isinstance(made, dict) else made
-            if not isinstance(made, int):
-                raise WorkflowError(f"LingQ did not say which course it made: {reply!r:.200}")
-            target.course_id = made
-            print(f"  Created course {made}: {target.title}", flush=True)
-        for (_, lesson), outcome in zip(sent, reply_outcomes(reply, sent), strict=True):
+            target.course_id = _made_course_id(reply)
+            print(f"  Created course {target.course_id}: {target.title}", flush=True)
+        for lesson, outcome in zip(sent, reply_outcomes(reply, sent), strict=True):
             if outcome.problem is None:
                 accepted.append((lesson, outcome))
                 result.uploaded.append(lesson.title)
@@ -621,9 +658,26 @@ def run_upload(
     return result
 
 
-def print_summary(result: Result, target: Target | None = None) -> None:
-    """Print how an upload went: what was sent, what LingQ changed, and a closing verdict."""
-    print("Upload summary:")
+def without_video_message(count: int) -> str:
+    """The line saying how many lessons of the course still have no YouTube video."""
+    lessons = "1 lesson in the course has" if count == 1 else f"{count} lessons in the course have"
+    return f"{lessons} no YouTube video. Run with --upload-all to add the videos."
+
+
+def print_summary(
+    result: Result,
+    target: Target | None = None,
+    heading: str | None = "Upload summary:",
+    without_video: int = 0,
+) -> None:
+    """Print how an upload went: what was sent, what LingQ changed, and a closing verdict.
+
+    A download run passes heading=None, since the summary then goes inside the run's own
+    summary. `without_video` is how many of the folder's lessons the course holds without a
+    video, if any.
+    """
+    if heading:
+        print(heading)
     split = ""
     if result.extra_parts:
         total = len(result.uploaded) + result.extra_parts
@@ -640,6 +694,8 @@ def print_summary(result: Result, target: Target | None = None) -> None:
         print(f"Not uploaded or not finished ({len(not_uploaded)}):")
         for title, why in not_uploaded:
             print(f"  {title}: {why}")
+    if without_video:
+        print(without_video_message(without_video))
     problems = len(result.left_out) + len(result.failed)
     where = f' "{target.title}" (course {target.course_id})' if target and target.course_id else ""
     if problems:

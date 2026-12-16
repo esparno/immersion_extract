@@ -120,7 +120,7 @@ class UploadUnitTests(unittest.TestCase):
         self.assertEqual(parts[1][2], b"x" * 100_000)
 
     def test_replies_are_matched_by_title_when_the_count_differs(self):
-        lessons = [(1, upload.Lesson(t, Path(), Path())) for t in ("A", "B")]
+        lessons = [upload.Lesson(t, Path(), Path()) for t in ("A", "B")]
         reply = {"lessons": [{"title": "B", "status": "error", "error": "bad"}]}
 
         problems = [o.problem for o in upload.reply_outcomes(reply, lessons)]

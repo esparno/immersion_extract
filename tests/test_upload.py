@@ -160,7 +160,8 @@ class UploadTests(UploadTestCase):
         self.assertEqual(self.lingq.requests, [])
         self.assertEqual(self.lingq.patches, [])
         self.assertIn("Skipped (already in the course): Uno", result.stdout)
-        self.assertIn("3. Tres", result.stdout)
+        self.assertIn("    Tres  (", result.stdout)
+        self.assertNotIn("    Uno  (", result.stdout)  # already in the course: not listed to send
         self.assertIn("Dry run: nothing was sent", result.stdout)
 
     def test_a_dry_run_without_a_key_lists_everything_and_asks_lingq_nothing(self):

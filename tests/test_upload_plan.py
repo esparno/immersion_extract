@@ -117,27 +117,29 @@ class DefaultCourseTitleTests(FolderTestCase):
 
 class GroupingTests(unittest.TestCase):
     def groups(self, requests):
-        return [[position for position, _ in request] for request in requests]
+        return [[x.title for x in request] for request in requests]
 
     def test_nothing_to_send_makes_no_requests(self):
         self.assertEqual(upload.group_into_requests([], 100), [])
 
     def test_lessons_fill_a_request_up_to_its_size(self):
-        placed = [(i, lesson("a", 40)) for i in range(1, 6)]
+        lessons = [lesson(str(i), 40) for i in range(1, 6)]
 
         self.assertEqual(
-            self.groups(upload.group_into_requests(placed, 100)), [[1, 2], [3, 4], [5]]
+            self.groups(upload.group_into_requests(lessons, 100)), [["1", "2"], ["3", "4"], ["5"]]
         )
 
     def test_lessons_that_exactly_fill_a_request_share_it(self):
-        placed = [(1, lesson("a", 50)), (2, lesson("b", 50))]
+        lessons = [lesson("a", 50), lesson("b", 50)]
 
-        self.assertEqual(self.groups(upload.group_into_requests(placed, 100)), [[1, 2]])
+        self.assertEqual(self.groups(upload.group_into_requests(lessons, 100)), [["a", "b"]])
 
     def test_a_lesson_bigger_than_a_request_goes_alone(self):
-        placed = [(1, lesson("a", 10)), (2, lesson("b", 500)), (3, lesson("c", 10))]
+        lessons = [lesson("a", 10), lesson("b", 500), lesson("c", 10)]
 
-        self.assertEqual(self.groups(upload.group_into_requests(placed, 100)), [[1], [2], [3]])
+        self.assertEqual(
+            self.groups(upload.group_into_requests(lessons, 100)), [["a"], ["b"], ["c"]]
+        )
 
 
 class LessonFindingTests(FolderTestCase):
@@ -284,22 +286,20 @@ class PlanTests(unittest.TestCase):
         return upload.make_plan(lessons, list(in_course), request_bytes, limit)
 
     def sent(self, plan):
-        return [x.title for request in plan.requests for _, x in request]
+        return [x.title for request in plan.requests for x in request]
 
-    def test_everything_new_is_planned_into_requests_in_order_with_positions(self):
+    def test_everything_new_is_planned_into_requests_in_order(self):
         plan = self.plan([lesson("Uno"), lesson("Dos"), lesson("Tres")])
 
         self.assertEqual(self.sent(plan), ["Uno", "Dos", "Tres"])
-        self.assertEqual([p for p, _ in plan.requests[0]], [1, 2, 3])
         self.assertEqual((plan.skipped, plan.left_for_later, plan.missing_link), ([], 0, []))
 
-    def test_lessons_the_course_has_by_title_are_skipped_but_keep_their_place_in_the_order(self):
+    def test_lessons_the_course_has_by_title_are_skipped_and_the_rest_keep_their_order(self):
         in_course = [CourseLesson(1, "Uno", None), CourseLesson(2, "Dos", None)]
 
         plan = self.plan([lesson("Uno"), lesson("Dos"), lesson("Tres")], in_course)
 
         self.assertEqual(self.sent(plan), ["Tres"])
-        self.assertEqual(plan.requests[0][0][0], 3)
         self.assertEqual(
             plan.skipped, [("Uno", "already in the course"), ("Dos", "already in the course")]
         )
@@ -419,7 +419,7 @@ class TargetTests(unittest.TestCase):
 
 class ReplyProblemTests(unittest.TestCase):
     def problems(self, reply, *titles):
-        sent = [(i, lesson(t)) for i, t in enumerate(titles, 1)]
+        sent = [lesson(t) for t in titles]
         return [o.problem for o in upload.reply_outcomes(reply, sent)]
 
     def test_accepted_lessons_have_no_problem_and_refused_ones_say_why(self):
@@ -505,3 +505,48 @@ class SummaryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VideoJobTests(unittest.TestCase):
+    """Where a just-sent lesson's video goes."""
+
+    def job(self, outcome_id, in_course=(), parts=(), unreadable=None):
+        return upload._new_lesson_job(
+            lesson("Uno"),
+            upload.Outcome(None, outcome_id),
+            list(in_course),
+            list(parts),
+            unreadable,
+        )
+
+    def test_the_number_in_the_reply_is_where_the_video_goes(self):
+        job = self.job(7)
+
+        self.assertEqual((job.ids, job.problem), ([7], None))
+
+    def test_every_part_of_a_split_lesson_gets_the_video_once(self):
+        parts = [CourseLesson(7, "1: Uno", None), CourseLesson(8, "2: Uno", None)]
+
+        self.assertEqual(self.job(7, parts=parts).ids, [7, 8])
+
+    def test_without_a_number_a_title_only_the_course_has_once_is_used(self):
+        job = self.job(None, in_course=[CourseLesson(5, "Uno", None), CourseLesson(6, "Dos", None)])
+
+        self.assertEqual((job.ids, job.problem), ([5], None))
+
+    def test_without_a_number_a_title_the_course_has_twice_is_a_problem(self):
+        in_course = [CourseLesson(5, "Uno", None), CourseLesson(6, "Uno", None)]
+
+        job = self.job(None, in_course=in_course)
+
+        self.assertEqual((job.ids, job.problem), ([], "more than one lesson has this title"))
+
+    def test_without_a_number_a_lesson_the_course_lacks_is_a_problem(self):
+        job = self.job(None, in_course=[CourseLesson(6, "Dos", None)])
+
+        self.assertEqual((job.ids, job.problem), ([], "not found in the course"))
+
+    def test_a_course_that_could_not_be_read_is_the_problem(self):
+        job = self.job(None, unreadable="could not read the course's lessons: boom")
+
+        self.assertEqual(job.problem, "could not read the course's lessons: boom")

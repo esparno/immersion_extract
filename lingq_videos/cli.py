@@ -8,8 +8,9 @@ import sys
 from pathlib import Path
 
 from .errors import WorkflowError
-from .runs import process_playlist, process_url_batch, process_url_list
 from .languages import TESTED_LANGUAGES, resolve_profile
+from .lingq_api import find_api_key
+from .runs import process_playlist, process_url_batch, process_url_list
 from .settings import (
     CONFIG_FILENAME,
     DEFAULT_MACWHISPER,
@@ -18,11 +19,11 @@ from .settings import (
     MACWHISPER_MODES,
     PROJECT_DIR,
     Options,
+    Settings,
+    UploadChoices,
     language_argument,
     load_settings,
 )
-from .lingq_api import find_api_key
-from .settings import Settings, UploadChoices
 from .tools import ensure_tools
 from .upload_cli import courses_command, upload_command
 

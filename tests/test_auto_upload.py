@@ -108,14 +108,25 @@ class WhetherToUploadTests(AutoUploadTestCase):
 
 
 class RunMessageTests(AutoUploadTestCase):
-    def test_a_run_ends_with_a_run_summary_and_then_the_upload_is_summarized_after_it(self):
+    def test_a_run_ends_with_one_summary_that_has_the_downloads_and_the_upload_in_it(self):
         result = self.run_script("--playlist", PLAYLIST_URL, "--upload")
 
         text = result.stdout
         self.assertIn("\nRun summary:\nFinished: 3 fully complete", text)
-        self.assertLess(text.index("Run summary:"), text.index("Uploading this run's episodes"))
-        self.assertLess(text.index("Uploading this run's episodes"), text.index("Upload summary:"))
+        self.assertLess(text.index("Uploading this run's episodes"), text.index("Run summary:"))
+        self.assertLess(text.index("Run summary:"), text.index("Uploaded 3 lessons to LingQ."))
+        self.assertNotIn("Upload summary:", text)
         self.assertTrue(text.rstrip().splitlines()[-1].startswith("Success: 3 lessons uploaded to"))
+
+    def test_the_earlier_episodes_of_upload_all_keep_their_own_upload_summary(self):
+        self.run_script("--playlist", PLAYLIST_URL, "-n", "2", "--no-upload")
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "--upload-all")
+
+        text = result.stdout
+        self.assertEqual(text.count("Upload summary:"), 1)
+        self.assertLess(text.index("Upload summary:"), text.index("[3/3]"))
+        self.assertLess(text.index("Run summary:"), text.rstrip().rindex("Success:"))
 
     def test_the_pairs_line_says_downloaded_when_uploading_and_ready_to_import_when_not(self):
         uploading = self.run_script("--playlist", PLAYLIST_URL, "--upload")
@@ -197,6 +208,80 @@ class RunMessageTests(AutoUploadTestCase):
         result = self.run_script(self.write_urls("both"), "--no-upload")
 
         self.assertIn("\nRun summary:\nFinished: 1 succeeded", result.stdout)
+
+
+class NoVideoLineTests(AutoUploadTestCase):
+    """A run says when lessons of its folder are in the course without their video."""
+
+    def run_once_then_lose_videos(self, how_many=3):
+        self.run_script("--playlist", PLAYLIST_URL, "--upload")
+        for lesson in self.lingq.lessons[:how_many]:
+            lesson["video"] = None
+        self.lingq.requests.clear()
+        self.lingq.patches.clear()
+
+    def test_a_run_that_uploads_nothing_still_says_how_many_lessons_have_no_video(self):
+        self.run_once_then_lose_videos()
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload")
+
+        self.assertIn(
+            "3 lessons in the course have no YouTube video. Run with --upload-all to add the "
+            "videos.",
+            result.stdout,
+        )
+        self.assertEqual((self.lingq.requests, self.lingq.patches), ([], []))
+        self.assertEqual(result.returncode, 0)
+
+    def test_one_lesson_is_said_in_the_singular(self):
+        self.run_once_then_lose_videos(1)
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload")
+
+        self.assertIn("1 lesson in the course has no YouTube video.", result.stdout)
+
+    def test_nothing_is_said_when_every_lesson_has_its_video(self):
+        self.run_script("--playlist", PLAYLIST_URL, "--upload")
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload")
+
+        self.assertNotIn("no YouTube video", result.stdout)
+
+    def test_lessons_imported_by_hand_are_not_counted(self):
+        self.run_script("--playlist", PLAYLIST_URL, "--upload")
+        self.lingq.add_lesson(COURSE_ID, "Hecha a mano")
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload")
+
+        self.assertNotIn("no YouTube video", result.stdout)
+
+    def test_upload_all_adds_the_videos_instead_of_saying_they_are_missing(self):
+        self.run_once_then_lose_videos()
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload-all")
+
+        self.assertNotIn("no YouTube video", result.stdout)
+        self.assertEqual(len(self.lingq.patches), 3)
+
+    def test_a_run_that_also_uploaded_says_it_just_before_the_closing_line(self):
+        self.run_script("--playlist", PLAYLIST_URL, "-n", "2", "--upload")
+        for lesson in self.lingq.lessons:
+            lesson["video"] = None
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload")
+
+        lines = result.stdout.rstrip().splitlines()
+        self.assertIn("2 lessons in the course have no YouTube video", lines[-2])
+        self.assertTrue(lines[-1].startswith("Success: 1 lessons uploaded to"))
+
+    def test_a_url_list_says_it_too(self):
+        urls = self.write_urls("both")
+        self.run_script(urls, "-n", "1", "--upload", "--course-name", "Mi Curso")
+        self.lingq.lessons[0]["video"] = None
+
+        result = self.run_script(urls, "-n", "1", "--upload", "--course-name", "Mi Curso")
+
+        self.assertIn("1 lesson in the course has no YouTube video.", result.stdout)
 
 
 class CourseChoiceTests(AutoUploadTestCase):

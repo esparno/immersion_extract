@@ -8,7 +8,6 @@ stops the run: it is reported and the exit status says so.
 
 from __future__ import annotations
 
-import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,8 +15,8 @@ from pathlib import Path
 from . import lingq_api, upload, youtube
 from .errors import WorkflowError
 from .files import EXTRAS_FOLDER, REPORT_FILE, read_saved_json
-from .settings import Options
 from .lingq_api import CourseLesson
+from .settings import Options
 from .upload import DEFAULT_REQUEST_MB, MIB, Lesson, Target
 
 
@@ -68,10 +67,9 @@ class CourseContents:
 
     @classmethod
     def of(cls, lessons: list[CourseLesson]) -> CourseContents:
+        """What these course lessons hold: their titles (and split-from titles) and videos."""
         titles = {lesson.title for lesson in lessons}
-        for lesson in lessons:
-            if part := re.fullmatch(r"\d+: (.+)", lesson.title):
-                titles.add(part[1])
+        titles |= {t for lesson in lessons if (t := upload.split_title(lesson.title))}
         videos = {youtube.video_id_from_url(lesson.video or "") for lesson in lessons}
         return cls(frozenset(titles), frozenset(v for v in videos if v))
 
@@ -102,14 +100,57 @@ def upload_status(contents: CourseContents | None, video_id: str | None, stem: s
     return "upload complete" if contents.has(video_id, stem) else "not uploaded"
 
 
-def _send(options: Options, target: Target, lessons: list[Lesson], earlier: bool) -> int:
-    """Upload lessons and print the summary; return 1 if any could not be uploaded.
+@dataclass
+class UploadRun:
+    """How an upload went. The run's summary prints it, after the download lines."""
 
-    `earlier` says these are episodes from earlier runs (--upload-all), not this run's.
+    failed: bool = False  # something could not be uploaded
+    result: upload.Result | None = None  # None if nothing was sent
+
+
+def lessons_without_video(options: Options, target: Target, titles: set[str]) -> int:
+    """How many lessons of these episodes the course holds without a YouTube video.
+
+    Only the folder's own episodes count, not lessons that were imported by hand. A lesson LingQ
+    split counts once for each part. Returns 0 if the course can't be read.
     """
-    choices = options.upload
-    if not lessons:
+    if target.course_id is None or options.upload.upload_all:  # --upload-all just tried to add them
         return 0
+    try:
+        lessons = lingq_api.list_course_lessons(
+            options.upload.key or "", target.language, target.course_id
+        )
+    except WorkflowError:
+        return 0
+    return sum(
+        1
+        for c in lessons
+        if not c.video and (c.title in titles or upload.split_title(c.title) in titles)
+    )
+
+
+def print_closing(
+    options: Options, target: Target | None, run: UploadRun, titles: set[str]
+) -> None:
+    """Print the upload's part of the run summary (after the download lines)."""
+    if target is None:
+        return
+    missing = lessons_without_video(options, target, titles)
+    if run.result:
+        upload.print_summary(run.result, target, heading=None, without_video=missing)
+    elif missing:
+        print(upload.without_video_message(missing))
+
+
+def _send(options: Options, target: Target, lessons: list[Lesson], earlier: bool) -> UploadRun:
+    """Upload lessons and say how it went.
+
+    `earlier` says these are episodes from earlier runs (--upload-all), not this run's. Their
+    summary is printed now, since the downloads come next; this run's goes in the run summary.
+    """
+    if not lessons:
+        return UploadRun()
+    choices = options.upload
     which = (
         "earlier episodes to LingQ (--upload-all)" if earlier else "this run's episodes to LingQ"
     )
@@ -124,9 +165,10 @@ def _send(options: Options, target: Target, lessons: list[Lesson], earlier: bool
         )
     except WorkflowError as exc:  # the run carries on; the status says it went wrong
         print(f"UPLOAD FAILED: {exc}", file=sys.stderr, flush=True)
-        return 1
-    upload.print_summary(result, target)
-    return 1 if result.has_problems else 0
+        return UploadRun(failed=True)
+    if earlier:
+        upload.print_summary(result, target)
+    return UploadRun(result.has_problems, result)
 
 
 def _only(lessons: list[Lesson], notes: list[str], stems: set[str]) -> list[Lesson]:
@@ -144,7 +186,7 @@ def upload_collection(
     names: dict[str, str],
     ids: set[str] | None,
     earlier: bool = False,
-) -> int:
+) -> UploadRun:
     """Upload the episodes of a playlist or batch folder; ids limits them to those episodes.
 
     `names` maps a video ID to its (final) file name. With no ids, every episode in the
@@ -154,7 +196,7 @@ def upload_collection(
         lessons, notes = upload.find_lessons(folder)
     except WorkflowError as exc:
         print(f"UPLOAD FAILED: {exc}", file=sys.stderr, flush=True)
-        return 1
+        return UploadRun(failed=True)
     if ids is not None:
         lessons = _only(lessons, notes, {names[i] for i in ids if i in names})
     return _send(options, target, lessons, earlier)
@@ -175,7 +217,7 @@ def video_folder_lesson(folder: Path) -> Lesson | None:
 
 def upload_videos(
     options: Options, target: Target, folders: list[Path], earlier: bool = False
-) -> int:
+) -> UploadRun:
     """Upload the lessons in these video folders, in this order (a URL list)."""
     lessons = [lesson for f in folders if (lesson := video_folder_lesson(f))]
     return _send(options, target, _distinct(lessons), earlier)

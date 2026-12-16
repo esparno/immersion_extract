@@ -99,11 +99,11 @@ def _print_requests(plan: upload.UploadPlan) -> None:
     if plan.left_for_later:
         print(f"  {plan.left_for_later} more would be left for the next run (limit)")
     for number, request in enumerate(plan.requests, 1):
-        total = sum(lesson.size for _, lesson in request) / MIB
+        total = sum(lesson.size for lesson in request) / MIB
         print(f"  Request {number}: {len(request)} lessons, {total:.0f} MB")
-        for position, lesson in request:
-            print(f"    {position:>3}. {lesson.title}  ({lesson.size / MIB:.1f} MB)")
-    missing = [lesson for _, lesson in sum(plan.requests, []) if not lesson.link]
+        for lesson in request:
+            print(f"    {lesson.title}  ({lesson.size / MIB:.1f} MB)")
+    missing = [lesson for request in plan.requests for lesson in request if not lesson.link]
     if missing:
         print(f"  No YouTube link found for {len(missing)} of these lessons")
 
@@ -119,11 +119,16 @@ def upload_command(argv: list[str]) -> int:
         lessons, notes = upload.find_lessons(folder)
         language = upload.folder_language(folder, args.language)
         limit = args.limit if args.limit is not None else settings.upload_limit
-        limit = limit if limit and limit > 0 else None
+        limit = limit if limit and limit > 0 else None  # 0 or less means no limit
         megabytes = args.request_mb if args.request_mb is not None else settings.upload_request_mb
         request_bytes = int((megabytes or DEFAULT_REQUEST_MB) * MIB)
         name = args.course_name or upload.default_course_title(folder)
-        if args.dry_run and not os.environ.get("LINGQ_API_KEY") and not settings.lingq_api_key:
+        # A dry run with no key can still list what is in the folder, without checking the course.
+        if (
+            args.dry_run
+            and not os.environ.get(lingq_api.API_KEY_VARIABLE)
+            and not settings.lingq_api_key
+        ):
             key, target = "", Target(language, None, upload.course_title(name))
             print(f"{folder.name}: {len(lessons)} lessons (no API key: the course isn't checked)")
         else:
