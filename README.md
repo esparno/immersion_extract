@@ -30,6 +30,7 @@ Import the MP3 and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's fo
 - Regroup short MacWhisper segments into readable timed subtitles without paraphrasing the recognized speech.
 - Keep the original captions and MacWhisper output, so reruns don't repeat finished work.
 - Continue with other videos when an episode fails.
+- Upload to a LingQ course automatically after downloading (`--upload`), or later with `upload`.
 
 ## Requirements
 
@@ -144,7 +145,7 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--language CODE`, `-l CODE` | Transcript language, as a code such as `ko`, `es`, `fr`, `ja` or `pt-BR` | `language` under `[output]` in `config.ini`; an error if neither is set |
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
 | `--model MODEL_ID` | Override the MacWhisper model | `config.ini` setting, else the app's selection |
-| `-n COUNT`, `--limit COUNT` | Process at most COUNT videos, skipping ones an earlier run already processed; `0` means no limit | `config.ini` setting, else no limit |
+| `-n COUNT`, `--limit COUNT` | Process at most COUNT videos, skipping the download of ones an earlier run already did; `0` means no limit | `config.ini` setting, else no limit |
 | `--reverse` / `--no-reverse` | Process the videos last to first; with `--limit`, the limit counts from the end of the list | `config.ini` setting, else off |
 | `--retry` | With `--limit`, retry videos that failed or only partly worked | Off |
 | `--layout {bulk,episode}` | Organize output as one folder of pairs, or a folder per video | `config.ini` setting, else `bulk` for playlists and `episode` for URL lists |
@@ -153,6 +154,9 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--browser NAME`, `-b NAME`, `--cookies-from-browser NAME` | Browser from which yt-dlp reads cookies | `chrome` |
 | `--no-browser-cookies` | Disable browser cookie extraction | Off |
 | `--force` | Re-run MacWhisper even if a transcript is saved; with `--limit`, also stop skipping processed videos | Off |
+| `--upload` / `--no-upload` | Upload the episodes to LingQ after downloading, or not (see [Uploading to LingQ](#uploading-to-lingq)) | `upload_bulk` or `upload_episode` under `[lingq]`, whichever matches the layout, else off |
+| `--upload-all` | Also upload episodes from earlier runs that are not in the course yet, first (turns uploading on) | Off |
+| `--course-name NAME`, `--course-id ID` | The LingQ course to upload to, by name (added to if it exists, made if not) or by number | The playlist or batch name; required for a URL list in the episode layout |
 | `--help`, `-h` | Show help and exit | — |
 
 Supported browsers: `chrome`, `firefox`, `safari`, `brave`, `edge`. The browser selection and `--no-browser-cookies` options are mutually exclusive.
@@ -210,6 +214,9 @@ cp config.example.ini config.ini
 | `default`, or any language code such as `ko`, `fr`, `pt-br`, under `[models]` | MacWhisper model IDs; a language setting wins over `default`, and a regional code such as `pt-br` uses the `pt` setting if it has none of its own | The model selected in the app |
 | `language` under `[output]` | The language to use when `--language` is not given | None: you must set it or pass `--language` |
 | `[languages]` and `[languages.<code>]` | Subtitle length, cleanup lists, caption variants and more; see [Languages](#languages) | None built in beyond subtitle lengths; `config.example.ini` has working values |
+| `upload_bulk`, `upload_episode` under `[lingq]` | `yes` to upload to LingQ after downloading, for the bulk or the episode layout | `no` |
+| `api_key` under `[lingq]` | Your LingQ API key (the `LINGQ_API_KEY` variable is used first) | None |
+| `upload`, `upload_request_mb` under `[limits]` | For uploading: most lessons per run, and the largest request in megabytes | No limit, and 195 |
 | `priority` under `[import]` | Sources in order of preference: `manual`, `macwhisper`, `auto` | `manual, macwhisper, auto` |
 
 | `macwhisper` value | MacWhisper runs |
@@ -296,13 +303,81 @@ LingQ cuts a lesson's title at 60 bytes, and a letter with an accent takes two b
 
 An episode with no usable transcript gets no SRT. In playlist mode it is also left out of `LingQ_Bulk_Import/`.
 
-To import:
+To import by hand:
 
 1. Switch LingQ to the study language and choose a course.
 2. Import the SRT files with their matching MP3s. Start with one pair and check that the audio and timestamps line up.
 3. Copy titles and URLs from `episodes.txt` or `info.txt` if you want them on the lessons.
 
-This tool prepares local files; it does not upload anything to LingQ.
+Or send a bulk folder to LingQ with the [upload command](#uploading-to-lingq). Nothing is uploaded unless you run it.
+
+## Uploading to LingQ
+
+The tool can send the MP3/SRT pairs to LingQ as the lessons of a course, the way LingQ's "Lessons in Bulk" page does. There are two ways:
+
+- **As part of a download run:** add `--upload`, or set `upload_bulk` or `upload_episode` to `yes` under `[lingq]` in `config.ini` (the one for the layout you use). Nothing is uploaded unless you turn it on.
+- **For a folder you already have:** `immersion-extract upload FOLDER`.
+
+```bash
+immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --upload
+immersion-extract upload "$HOME/Lingq_Videos/Playlist Title__PLAYLIST_ID" --dry-run   # look first
+immersion-extract upload "Playlist Title__PLAYLIST_ID"                                 # a folder name works too
+```
+
+**Setup.** Get your API key from your LingQ account settings. Set it as the `LINGQ_API_KEY` environment variable, for example `export LINGQ_API_KEY=...` in `~/.zshrc`. Or put `api_key = ...` under `[lingq]` in `config.ini`, which is kept out of git. The variable wins if both are set. Never put the key in a file that is committed or shared.
+
+**A run says what it is doing first.** Before anything is downloaded, its first line says what it is importing and where it is saved:
+
+```text
+Bulk import for https://www.youtube.com/playlist?list=PLAYLIST_ID — saving to LingQ course name = "Playlist Title" (existing course 3005692, 12 lessons)
+Bulk import for https://www.youtube.com/playlist?list=PLAYLIST_ID — this import is not getting saved to LingQ (turn it on with upload_bulk = yes in config.ini, or pass --upload)
+```
+
+When uploading is on, the course is looked up before any downloading, so a missing or refused API key, an unreachable LingQ, or a course that doesn't exist stops the run right away, and the error says how to skip uploading (`--no-upload`).
+
+### Which course
+
+- **A playlist, or a URL list in the bulk layout:** the course is named after the playlist or batch, exactly as its title reads when it fits in 60 bytes, and shortened like the file names when it doesn't. `--course-name` uses a name you choose instead.
+- **A URL list in the episode layout:** it has no name of its own, so `--course-name` or `--course-id` is required when uploading.
+- **Either way:** a name is matched exactly against your own courses, ignoring capitals and extra spaces. If you have one with that name, the lessons are added to it, and if not, a new course is made. Two courses with the same name stop the run with a list of their numbers, and you choose one with `--course-id`.
+- **By number:** `--course-id` uses that course, and stops if it doesn't exist. `courses` lists yours:
+
+```bash
+immersion-extract courses --language es
+immersion-extract courses "test upload"
+# 3005692  test upload course
+```
+
+### What is uploaded
+
+- **Only this run's episodes.** Add `--upload-all` to also upload episodes from earlier runs, first, before this run's downloads. It turns uploading on by itself.
+- **Nothing is remembered on your computer.** The course itself says what is there: a lesson whose title is already in the course is skipped, with a message as it goes and a list at the end with the reason. Delete a lesson in LingQ, and the next run sends it again. A lesson already there without its video gets just the video.
+- **Titles and order.** A lesson is titled by its file name and added in playlist order (LingQ adds new lessons to the end of an existing course). If a lesson's title is taken in the course by a different video, it is sent as `Title [videoID]`.
+- **YouTube video on each lesson.** LingQ's import has no place for a link, so after the upload each lesson is updated with its video, which makes LingQ show the video with the lesson. A lesson that was just sent is found by the number LingQ gave it in its reply, so it gets the right video even if LingQ changed its title. The links come from `episodes.txt` (or `playlist_episodes.txt` in folders made by older versions). A lesson with no link is still uploaded. A video LingQ doesn't keep is retried, and one that can't be added is listed; the next run adds just the video. For a lesson that was already in the course, the title is used to find it, and a course with two lessons of exactly the same title gets no video on those two, since it can't tell them apart.
+- **Long lessons.** LingQ cuts any lesson at about 6,000 words and names the parts `1: Title`, `2: Title`, and so on. The `1:` and `2:` are LingQ's part numbers, not episode numbers, so `2: 10. La Guerra Fría` is part 2 of the lesson called `10. La Guerra Fría`. The parts keep those names. The tool treats them as the lesson: it doesn't send the lesson again on a later run, and it puts the video on every part. The run says when LingQ did this.
+- **Notes from LingQ.** If LingQ splits a lesson, or titles a lesson differently from the title that was sent, the upload summary lists it under "Notes from LingQ". In the second case the tool also renames the lesson back to the title that was sent, found by the number LingQ gave it, so a later run recognizes it; if the rename is refused, the note says so. Only lessons just sent are ever renamed, and never the parts of a split lesson. LingQ's library pages read their own copy of each title, which can keep the old one after a rename, so after renaming the tool waits (up to about a minute) for the library to show the new title and, if it doesn't, renames the lesson away and back to refresh it. A note says if it still hadn't caught up.
+- **How it ends.** Each upload finishes with an "Upload summary" and a last line that says how it went: `Success: 14 lessons uploaded to "Temporada I" (course 3005921).`, `Nothing new to upload: everything was already in the course.`, or `Finished with problems: N could not be done (listed above).` In a download run the upload's lines go inside the "Run summary" (after the download lines) instead of a second heading, except for the earlier episodes of `--upload-all`, which are uploaded first and have their own. If lessons of the folder are in the course without their video, one more line says how many, and to run with `--upload-all` to add them. The exit status is non-zero when there were problems, including a lesson that was too big to send.
+- **Requests.** Lessons go in requests of up to 195 MB, one request at a time (LingQ's servers refuse requests of about 200 MB or more, with an HTTP 413 error). A lesson too big for one request is not sent and is listed as a problem. A request that is too large says so and names the setting to lower.
+- **Failures never undo downloads.** If an upload fails after the run has started, the downloads stay, the failure is listed, and the exit status is non-zero. Run the same command again, or `upload`, to carry on.
+- **Not uploaded:** episodes that failed or have no SRT, and a folder whose files still have names waiting to be shortened (finish the download run first).
+- Lessons are private. Test with `--dry-run`, then with a few episodes on a course you can delete.
+
+### Options
+
+| Option | What it does | Default |
+| --- | --- | --- |
+| `--upload`, `--no-upload` | Upload after downloading, or not (download command) | `upload_bulk` or `upload_episode` under `[lingq]`, whichever matches the layout, else no |
+| `--upload-all` | Also upload episodes from earlier runs, before this run's downloads (download command; turns uploading on) | Off |
+| `--course-name NAME` | Upload to the course with this name, made if there isn't one | The playlist or batch name (folder name for `upload`) |
+| `--course-id ID` | Upload to this course | None |
+| `FOLDER` | The folder of a playlist or batch run, or its name inside the output folder (`upload` command) | Required |
+| `--language CODE` | LingQ's code for the language (`upload` command) | The language the folder was downloaded in; a regional code such as `pt-br` is sent as `pt` |
+| `--output-dir DIR` | Where to look for a folder given by name (`upload` command) | `config.ini` setting |
+| `--limit COUNT`, `-n COUNT` | `upload` command: upload at most this many lessons; run it again for the next ones. `0` is no limit. In a download run, `--limit` means how many videos to download | `upload` under `[limits]` for the command, else no limit |
+| `--request-mb MB` | Largest request to send, in megabytes (`upload` command) | `upload_request_mb` under `[limits]`, else 195 |
+| `--dry-run` | List what would be sent without sending anything (`upload` command). With an API key the course is checked, so lessons already in it show as skipped | Off |
+
+**This relies on LingQ's own import page, not on a documented API.** The request format was read from LingQ's website, so LingQ can change it and break the commands. The 60-byte limit for course titles is a guess based on lesson titles. Check LingQ's terms about automated use of your account.
 
 ## Transcript handling and quality checks
 
@@ -382,6 +457,10 @@ The code is in the `lingq_videos/` package, one module per job:
 | `macwhisper.py` | Running MacWhisper and reading its output |
 | `subtitles.py`, `grouping.py`, `quality.py` | Reading, joining and checking subtitles |
 | `names.py` | Short, unique file names that fit LingQ's title limit |
+| `upload.py` | Reading a folder into lessons, planning what the course still needs, sending it and adding YouTube links |
+| `autoupload.py` | Uploading as part of a download run: the first line, the course check, and what gets sent |
+| `lingq_api.py` | Talking to LingQ: the API key, courses, lessons and the import request |
+| `upload_cli.py` | The `upload` and `courses` commands |
 | `files.py`, `errors.py` | Small shared helpers |
 
 Format and check the code with [ruff](https://docs.astral.sh/ruff/) (its settings are in `pyproject.toml`):
@@ -396,7 +475,7 @@ Run the test suite from the project directory:
 python3 -m unittest discover -s tests -v
 ```
 
-Tests cover transcript parsing and grouping, settings and options, source priority, both layouts, `--limit`, caching, input checking and failure handling. External tools are simulated in the workflow tests.
+Tests cover transcript parsing and grouping, settings and options, source priority, both layouts, `--limit`, caching, input checking, failure handling, and the upload and courses commands. External tools are simulated in the workflow tests, and the upload tests talk to a small local stand-in for LingQ. The test setup removes `LINGQ_API_KEY` and points the API address at nothing, so no test can reach the real LingQ or use your key.
 
 ## Responsible use
 

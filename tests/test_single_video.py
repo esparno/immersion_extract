@@ -437,7 +437,8 @@ class LimitTests(SingleVideoTestCase):
 
         result = self.run_script(urls, "-n", "2")
         self.assertEqual(self.downloads(), 4)  # the next two, not the first two again
-        self.assertIn("Skipping, already processed", result.stdout)
+        self.assertIn("Skipped download", result.stdout)
+        self.assertNotIn("already processed", result.stdout.split("Run summary")[0])
 
         result = self.run_script(urls, "-n", "2")
         self.assertEqual(self.downloads(), 4)  # nothing left to do

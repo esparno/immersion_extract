@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import configparser
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,8 @@ from .languages import (
 )
 
 
+# The folder holding config.ini and youtube_urls.txt.
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 # Optional settings file in the project folder; see config.example.ini.
 CONFIG_FILENAME = "config.ini"
 DEFAULT_OUTPUT_DIR = "~/Lingq_Videos"
@@ -36,9 +39,10 @@ CONFIG_KEYS = {
     "output": {"directory", "language", "playlist_layout", "urls_layout"},
     "transcription": {"macwhisper", "format"},
     "models": {"default"},  # and one setting for each language code
-    "limits": {"playlist", "urls"},
+    "limits": {"playlist", "urls", "upload", "upload_request_mb"},
     "order": {"reverse_playlist", "reverse_urls"},
     "import": {"priority"},
+    "lingq": {"api_key", "upload_bulk", "upload_episode"},
 }
 
 
@@ -53,12 +57,31 @@ class Settings:
     models: dict[str, str]
     language: str | None
     languages: LanguageSettings
+    lingq_api_key: str | None  # [lingq] api_key; the LINGQ_API_KEY variable is used first
+    upload_bulk: bool  # upload to LingQ after a download in the bulk layout
+    upload_episode: bool  # the same for the episode layout
     playlist_layout: str
     urls_layout: str
     playlist_limit: int | None
     urls_limit: int | None
+    upload_limit: int | None  # most lessons per upload run (None: all)
+    upload_request_mb: float | None  # largest upload request in MB (None: the built-in size)
     playlist_reverse: bool
     urls_reverse: bool
+
+
+@dataclass(frozen=True)
+class UploadChoices:
+    """Whether a download run also uploads to LingQ, and how."""
+
+    enabled: bool = False
+    layout: str = "bulk"  # which layout's setting turns it on, named in the "not saved" message
+    key: str | None = None  # the LingQ API key
+    course_id: int | None = None  # --course-id
+    course_name: str | None = None  # --course-name; else the playlist or batch name
+    upload_all: bool = False  # also upload episodes from earlier runs, first
+    request_mb: float | None = None  # largest upload request; None is the built-in size
+    limit: int | None = None  # most lessons to upload in a run; None is all
 
 
 @dataclass(frozen=True)
@@ -77,10 +100,19 @@ class Options:
     retry: bool = False
     reverse: bool = False  # process the videos last to first
     profile: LanguageProfile = None  # type: ignore[assignment]  # set from the language
+    upload: UploadChoices = UploadChoices()
 
     def __post_init__(self) -> None:
         if self.profile is None:
             object.__setattr__(self, "profile", default_profile(self.language))
+
+
+def language_argument(value: str) -> str:
+    """Read a --language option, so that a mistake is explained."""
+    try:
+        return language_code(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def _read_values(
@@ -154,6 +186,17 @@ def _limit(key: str, value: str | None) -> int | None:
     return number if number > 0 else None
 
 
+def _megabytes(key: str, value: str | None) -> float | None:
+    """Parse a size in megabytes; blank or 0 means the built-in size."""
+    try:
+        number = float(value or 0)
+    except ValueError:
+        raise ValueError(f"{key} under [limits] must be a number of megabytes") from None
+    if number < 0:
+        raise ValueError(f"{key} under [limits] can't be negative")
+    return number or None
+
+
 def load_settings(config_file: Path) -> Settings:
     """Read the config file, using defaults for anything it doesn't set.
 
@@ -169,10 +212,15 @@ def load_settings(config_file: Path) -> Settings:
             "urls_layout": _choice(values, "urls_layout", LAYOUTS, DEFAULT_URLS_LAYOUT),
             "playlist_limit": _limit("playlist", values.get("playlist")),
             "urls_limit": _limit("urls", values.get("urls")),
+            "upload_limit": _limit("upload", values.get("upload")),
+            "upload_request_mb": _megabytes("upload_request_mb", values.get("upload_request_mb")),
             "playlist_reverse": _yes_no(values, "reverse_playlist"),
             "urls_reverse": _yes_no(values, "reverse_urls"),
             "language": language_code(values["language"]) if "language" in values else None,
             "languages": parse_language_sections(language_sections),
+            "lingq_api_key": values.get("api_key"),
+            "upload_bulk": _yes_no(values, "upload_bulk"),
+            "upload_episode": _yes_no(values, "upload_episode"),
         }
     except ValueError as exc:
         raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc
