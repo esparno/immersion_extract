@@ -145,7 +145,7 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--language CODE`, `-l CODE` | Transcript language, as a code such as `ko`, `es`, `fr`, `ja` or `pt-BR` | `language` under `[output]` in `config.ini`; an error if neither is set |
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
 | `--model MODEL_ID` | Override the MacWhisper model | `config.ini` setting, else the app's selection |
-| `-n COUNT`, `--limit COUNT` | Process at most COUNT videos, skipping ones an earlier run already processed; `0` means no limit | `config.ini` setting, else no limit |
+| `-n COUNT`, `--limit COUNT` | Process at most COUNT videos, skipping the download of ones an earlier run already did; `0` means no limit | `config.ini` setting, else no limit |
 | `--reverse` / `--no-reverse` | Process the videos last to first; with `--limit`, the limit counts from the end of the list | `config.ini` setting, else off |
 | `--retry` | With `--limit`, retry videos that failed or only partly worked | Off |
 | `--layout {bulk,episode}` | Organize output as one folder of pairs, or a folder per video | `config.ini` setting, else `bulk` for playlists and `episode` for URL lists |

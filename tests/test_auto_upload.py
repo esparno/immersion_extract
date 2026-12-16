@@ -8,6 +8,7 @@ from pathlib import Path
 from fake_lingq import COURSE_ID, UploadTestCase
 
 from lingq_videos import autoupload, upload
+from lingq_videos.lingq_api import CourseLesson
 from lingq_videos.settings import Options, UploadChoices
 
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLTEST123"
@@ -123,12 +124,74 @@ class RunMessageTests(AutoUploadTestCase):
         plain = self.run_script("--playlist", PLAYLIST_URL, "--no-upload", "--force")
         self.assertIn("MP3/SRT pairs ready to import: 3", plain.stdout)
 
-    def test_skipped_downloads_are_worded_as_downloads(self):
+    def skipped_lines(self, result):
+        return [line for line in result.stdout.splitlines() if "Skipped download" in line]
+
+    def test_a_skipped_download_with_uploading_off_just_says_it_was_skipped(self):
         self.run_script("--playlist", PLAYLIST_URL, "-n", "3")
 
-        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3")
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--no-upload")
 
-        self.assertIn("Skipping download, already processed", result.stdout)
+        lines = self.skipped_lines(result)
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(
+            all(line.startswith("[") and "Skipped download: " in line for line in lines)
+        )
+        self.assertNotIn("Skipping", result.stdout)
+        self.assertNotIn("already processed", result.stdout.split("Run summary")[0])
+
+    def test_a_skipped_download_says_the_upload_is_complete_when_the_course_has_it(self):
+        self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload")
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload")
+
+        lines = self.skipped_lines(result)
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(all("Skipped download, upload complete: " in line for line in lines))
+        self.assertIn("[1/3] Skipped download, upload complete: Mi Historia", lines[0])
+
+    def test_a_skipped_download_says_not_uploaded_when_the_course_lacks_it(self):
+        self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--no-upload")
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload")
+
+        lines = self.skipped_lines(result)
+        self.assertTrue(all("Skipped download, not uploaded: " in line for line in lines))
+        self.assertEqual(self.lingq.requests, [])  # this run processed nothing, so sent nothing
+
+    def test_upload_all_uploads_first_so_the_skipped_lines_then_say_upload_complete(self):
+        self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--no-upload")
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload-all")
+
+        lines = self.skipped_lines(result)
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(all("Skipped download, upload complete: " in line for line in lines))
+
+    def test_a_split_lesson_counts_as_uploaded_in_a_skipped_line(self):
+        self.lingq.splits = {STEM}
+        self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload")
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--upload")
+
+        self.assertTrue(all("upload complete" in line for line in self.skipped_lines(result)))
+
+    def test_a_url_list_skipped_line_has_the_upload_status_too(self):
+        urls = self.write_urls("both")
+        self.run_script(urls, "-n", "1", "--upload", "--course-name", "Mi Curso")
+
+        result = self.run_script(urls, "-n", "1", "--upload", "--course-name", "Mi Curso")
+
+        (line,) = self.skipped_lines(result)
+        self.assertIn("Skipped download, upload complete: ", line)
+
+    def test_the_run_summary_counts_skipped_downloads_without_the_old_wording(self):
+        self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--no-upload")
+
+        result = self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--no-upload")
+
+        self.assertIn("3 downloads skipped", result.stdout)
+        self.assertNotIn("already processed", result.stdout)
 
     def test_a_url_list_also_has_a_run_summary(self):
         result = self.run_script(self.write_urls("both"), "--no-upload")
@@ -377,6 +440,36 @@ class UploadAllTests(AutoUploadTestCase):
         self.assertEqual(len(self.lingq.requests), 2)  # the earlier video, then the new one
         # The new video has the same title as the first, so it goes under its video ID.
         self.assertEqual(self.course_titles(), sorted([STEM, f"{STEM} [auto]"]))
+
+
+class CourseContentsTests(unittest.TestCase):
+    def contents(self, *lessons):
+        return autoupload.CourseContents.of(list(lessons))
+
+    def test_a_lesson_is_there_by_its_video_or_by_its_title(self):
+        contents = self.contents(
+            CourseLesson(1, "Con video", f"{WATCH}abc"), CourseLesson(2, "Sin video", None)
+        )
+
+        self.assertTrue(contents.has("abc", None))
+        self.assertTrue(contents.has(None, "Sin video"))
+        self.assertTrue(contents.has("zzz", "Con video"))
+        self.assertFalse(contents.has("zzz", "Otro"))
+        self.assertFalse(contents.has(None, None))
+
+    def test_the_parts_of_a_split_lesson_count_as_the_lesson(self):
+        contents = self.contents(
+            CourseLesson(1, "1: Largo", None), CourseLesson(2, "2: Largo", None)
+        )
+
+        self.assertTrue(contents.has(None, "Largo"))
+
+    def test_the_status_words(self):
+        contents = self.contents(CourseLesson(1, "Uno", None))
+
+        self.assertEqual(autoupload.upload_status(contents, None, "Uno"), "upload complete")
+        self.assertEqual(autoupload.upload_status(contents, None, "Dos"), "not uploaded")
+        self.assertEqual(autoupload.upload_status(None, None, "Uno"), "")  # not uploading
 
 
 class HelperTests(unittest.TestCase):

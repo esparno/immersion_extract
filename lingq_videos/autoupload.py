@@ -8,13 +8,16 @@ stops the run: it is reported and the exit status says so.
 
 from __future__ import annotations
 
+import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
-from . import upload
+from . import lingq_api, upload, youtube
 from .errors import WorkflowError
 from .files import EXTRAS_FOLDER, REPORT_FILE, read_saved_json
 from .settings import Options
+from .lingq_api import CourseLesson
 from .upload import DEFAULT_REQUEST_MB, MIB, Lesson, Target
 
 
@@ -54,6 +57,49 @@ def begin(options: Options, source: str, default_name: str | None) -> Target | N
     )
     print(f"{label} for {source} — {target.describe()}", flush=True)
     return target
+
+
+@dataclass(frozen=True)
+class CourseContents:
+    """What a course holds, to tell whether an episode is already in it."""
+
+    titles: frozenset[str]  # lesson titles, and the title a split lesson's parts come from
+    video_ids: frozenset[str]  # the YouTube videos its lessons have
+
+    @classmethod
+    def of(cls, lessons: list[CourseLesson]) -> CourseContents:
+        titles = {lesson.title for lesson in lessons}
+        for lesson in lessons:
+            if part := re.fullmatch(r"\d+: (.+)", lesson.title):
+                titles.add(part[1])
+        videos = {youtube.video_id_from_url(lesson.video or "") for lesson in lessons}
+        return cls(frozenset(titles), frozenset(v for v in videos if v))
+
+    def has(self, video_id: str | None, stem: str | None) -> bool:
+        """True if the course has a lesson with this video, or with this title."""
+        return bool(video_id and video_id in self.video_ids) or bool(stem and stem in self.titles)
+
+
+def course_contents(options: Options, target: Target | None) -> CourseContents | None:
+    """What the course holds now, or None if not uploading (or the course can't be read)."""
+    if target is None:
+        return None
+    if target.course_id is None:  # a new course: nothing is in it yet
+        return CourseContents.of([])
+    try:
+        lessons = lingq_api.list_course_lessons(
+            options.upload.key or "", target.language, target.course_id
+        )
+    except WorkflowError:
+        return None
+    return CourseContents.of(lessons)
+
+
+def upload_status(contents: CourseContents | None, video_id: str | None, stem: str | None) -> str:
+    """The upload's status for an episode, for the line saying its download was skipped."""
+    if contents is None:
+        return ""
+    return "upload complete" if contents.has(video_id, stem) else "not uploaded"
 
 
 def _send(options: Options, target: Target, lessons: list[Lesson], earlier: bool) -> int:

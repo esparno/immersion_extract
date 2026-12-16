@@ -181,14 +181,19 @@ class Tally:
             self.used_auto.append(episode["title"])
 
 
-def apply_limit(tally: Tally, options: Options, label: str, done: bool, name: str) -> str:
+def apply_limit(
+    tally: Tally, options: Options, label: str, done: bool, name: str, upload_status: str = ""
+) -> str:
     """With --limit, decide whether to "skip" this video, "stop" the run, or "run" it.
 
     A video an earlier run already processed is skipped and doesn't count toward the limit.
+    The line says how its upload stands when uploading is on ("upload complete" or
+    "not uploaded").
     """
     if done and not options.force:
         tally.skipped += 1
-        print(f"{label} Skipping download, already processed: {name}")
+        status = f", {upload_status}" if upload_status else ""
+        print(f"{label} Skipped download{status}: {name}")
         return "skip"
     if tally.processed >= options.limit:
         print(f"Reached --limit {options.limit}; run again to continue.")
@@ -203,11 +208,16 @@ def _check_limit(
     names: dict[str, str],
     options: Options,
     tally: Tally,
+    contents: autoupload.CourseContents | None = None,
 ) -> str:
     """Apply --limit to an episode of a playlist or batch."""
     saved = saved_episode_report(folder, options.layout, names, episode)
     done = already_processed(saved, options.language, options.retry)
-    action = apply_limit(tally, options, label, done, str(saved.get("title") or episode["title"]))
+    video_id = episode.get("id") or youtube.video_id_from_url(episode["url"])
+    status = autoupload.upload_status(contents, video_id, names.get(video_id or ""))
+    action = apply_limit(
+        tally, options, label, done, str(saved.get("title") or episode["title"]), status
+    )
     if action == "skip":
         # Keep the title and link we already know, rather than the placeholders.
         episode["title"] = str(saved.get("title") or episode["title"])
@@ -286,7 +296,7 @@ def _finish(
         },
     )
     where = folder / BULK_FOLDER if options.layout == "bulk" else folder
-    skipped = f"; {tally.skipped} skipped (already processed)" if tally.skipped else ""
+    skipped = f"; {tally.skipped} downloads skipped" if tally.skipped else ""
     pairs = "downloaded in this run" if options.upload.enabled else "ready to import"
     print(
         f"\nRun summary:\nFinished: {tally.successes} fully complete; "
@@ -346,13 +356,14 @@ def process_collection(
         upload_status |= autoupload.upload_collection(
             options, target, folder, names, None, earlier=True
         )
+    contents = autoupload.course_contents(options, target)
     tally = Tally()
     # The list written for you stays in playlist order; only the processing order changes.
     ordered = episodes[::-1] if options.reverse else episodes
     for index, episode in enumerate(ordered, 1):
         label = f"[{index}/{len(episodes)}]"
         if options.limit:
-            action = _check_limit(episode, label, folder, names, options, tally)
+            action = _check_limit(episode, label, folder, names, options, tally, contents)
             if action == "skip":
                 continue
             if action == "stop":
@@ -469,6 +480,7 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     if target and options.upload.upload_all:
         before = [f for url in urls for f in video_folders(url, base_dir, folder_suffix(options))]
         upload_status |= autoupload.upload_videos(options, target, before, earlier=True)
+    contents = autoupload.course_contents(options, target)
     finished: dict[int, Path] = {}  # a finished video's place in the list: its folder
     tally = Tally()
     failures = []
@@ -479,7 +491,8 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
             done = already_processed_url(
                 url, base_dir, options.language, options.retry, folder_suffix(options)
             )
-            action = apply_limit(tally, options, label, done, url)
+            status = autoupload.upload_status(contents, youtube.video_id_from_url(url), None)
+            action = apply_limit(tally, options, label, done, url, status)
             if action == "skip":
                 continue
             if action == "stop":
@@ -497,7 +510,7 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
         except Exception as exc:
             failures.append((url, str(exc)))
             print(f"  FAILED: {exc}", file=sys.stderr, flush=True)
-    skipped = f"; {tally.skipped} skipped (already processed)" if tally.skipped else ""
+    skipped = f"; {tally.skipped} downloads skipped" if tally.skipped else ""
     print(
         f"\nRun summary:\nFinished: {tally.successes} succeeded; {len(failures)} failed{skipped}."
     )
