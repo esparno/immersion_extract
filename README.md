@@ -61,7 +61,12 @@ This adds a command named `immersion-extract` that works from any folder. It is 
 
 - The command goes in `~/.local/bin`. If that folder isn't on your `PATH`, the script tells you the line to add.
 - `bash install.sh --dir FOLDER` puts the command in a different folder.
-- `bash install.sh --uninstall` removes the command.
+- **Tab completion (zsh and bash).** The script also links the completion file for the shell you use, so Tab completes the options, the `upload` and `courses` commands, and fixed choices such as `--layout`. Open a new terminal window after installing.
+  - **zsh:** `completions/_immersion-extract` goes in oh-my-zsh's `custom/completions` folder if you have oh-my-zsh, otherwise in `~/.zsh/completions` (the script then tells you the `fpath=(...)` line that folder needs in `~/.zshrc`, above the line that runs `compinit`).
+  - **bash:** `completions/immersion-extract.bash` goes where the `bash-completion` package looks (`~/.local/share/bash-completion/completions`). Bash loads it by itself if that package is installed (on a Mac: `brew install bash-completion@2`); otherwise the script prints a `source` line to add to `~/.bash_profile`. It works with the bash 3.2 that macOS includes.
+  - `--zsh-completions-dir FOLDER` and `--bash-completions-dir FOLDER` put a file in a different folder, and are how to get one for a shell that isn't your login shell.
+  - If you add an option to the program, add it to both files; a test fails when they disagree with it.
+- `bash install.sh --uninstall` removes the command and its tab completion (pass the same `--...-completions-dir` if you used one).
 
 You can also skip this step and run `immersion-extract` from the project folder instead of `immersion-extract`.
 

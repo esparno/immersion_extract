@@ -16,6 +16,9 @@ class InstallTests(FakeToolsTestCase):
         self.home = self.root / "home"
         self.home.mkdir()
         self.env["HOME"] = str(self.home)  # never touch the real ~/.local/bin
+        self.env["SHELL"] = "/usr/bin/fish"  # tab completion is only added for zsh and bash
+        for name in ("XDG_DATA_HOME", "BASH_COMPLETION_USER_DIR"):
+            self.env.pop(name, None)  # keep bash's completion folder inside the temporary home
         self.bin = self.root / "commands"
         self.link = self.bin / COMMAND
 
@@ -118,6 +121,164 @@ class InstallTests(FakeToolsTestCase):
 
         self.assertEqual(self.link.read_text(), "my own script")
 
+    def test_tab_completion_is_linked_into_the_folder_given(self):
+        folder = self.root / "completions"
+
+        result = self.install("--zsh-completions-dir", str(folder))
+
+        link = folder / f"_{COMMAND}"
+        self.assertEqual(link.resolve(), (self.script_dir / "completions" / link.name).resolve())
+        self.assertIn("Installed zsh tab completion", result.stdout)
+        self.assertIn("Open a new terminal window", result.stdout)
+        self.assertIn(f"fpath=({folder} $fpath)", result.stdout)  # a folder zsh may not read
+
+    def test_zsh_users_with_oh_my_zsh_get_it_in_its_custom_completions(self):
+        (self.home / ".oh-my-zsh").mkdir()
+        self.env["SHELL"] = "/bin/zsh"
+
+        result = self.install()
+
+        link = self.home / ".oh-my-zsh" / "custom" / "completions" / f"_{COMMAND}"
+        self.assertTrue(link.is_symlink())
+        self.assertNotIn("fpath", result.stdout)  # oh-my-zsh already reads that folder
+
+    def test_other_zsh_users_get_it_in_their_own_folder_and_are_told_about_fpath(self):
+        self.env["SHELL"] = "/bin/zsh"
+
+        result = self.install()
+
+        folder = self.home / ".zsh" / "completions"
+        self.assertTrue((folder / f"_{COMMAND}").is_symlink())
+        self.assertIn(f"fpath=({folder} $fpath)", result.stdout)
+
+    def test_other_shells_get_no_tab_completion_unless_asked(self):
+        result = self.install()
+
+        self.assertNotIn("tab completion", result.stdout)
+        self.assertFalse((self.home / ".zsh").exists())
+        self.assertFalse((self.home / ".local" / "share").exists())
+
+    def test_zsh_users_do_not_get_the_bash_completion_and_bash_users_do_not_get_the_zsh_one(self):
+        self.env["SHELL"] = "/bin/zsh"
+        zsh = self.install()
+        self.env["SHELL"] = "/bin/bash"
+        bash = self.install()
+
+        self.assertNotIn("bash tab completion", zsh.stdout)
+        self.assertNotIn("zsh tab completion", bash.stdout)
+        self.assertTrue((self.home / ".zsh" / "completions" / f"_{COMMAND}").is_symlink())
+        self.assertTrue(self.bash_link().is_symlink())
+
+    def bash_link(self):
+        return self.home / ".local" / "share" / "bash-completion" / "completions" / COMMAND
+
+    def test_bash_users_get_it_where_the_bash_completion_package_looks(self):
+        self.env["SHELL"] = "/bin/bash"
+
+        result = self.install()
+
+        link = self.bash_link()
+        self.assertEqual(
+            link.resolve(), (self.script_dir / "completions" / f"{COMMAND}.bash").resolve()
+        )
+        self.assertIn("Installed bash tab completion", result.stdout)
+        self.assertIn("bash-completion", result.stdout)
+        self.assertIn(f'source "{link}"', result.stdout)  # for bash without the package
+
+    def test_bash_completion_follows_the_standard_folder_settings(self):
+        self.env["SHELL"] = "/bin/bash"
+        self.env["XDG_DATA_HOME"] = str(self.root / "xdg")
+        self.install()
+        self.env["BASH_COMPLETION_USER_DIR"] = str(self.root / "user")
+        self.install()
+
+        self.assertTrue(
+            (self.root / "xdg" / "bash-completion" / "completions" / COMMAND).is_symlink()
+        )
+        self.assertTrue((self.root / "user" / "completions" / COMMAND).is_symlink())
+
+    def test_bash_completion_can_be_put_in_a_folder_given(self):
+        folder = self.root / "bash-completions"
+
+        self.install("--bash-completions-dir", str(folder))
+
+        self.assertTrue((folder / COMMAND).resolve().is_file())
+
+    def test_the_installed_bash_completion_loads(self):
+        folder = self.root / "bash-completions"
+        self.install("--bash-completions-dir", str(folder))
+
+        result = subprocess.run(
+            ["bash", "-c", f'source "{folder / COMMAND}" && complete -p {COMMAND}'],
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("-F _immersion_extract", result.stdout)
+
+    def test_an_existing_bash_completion_file_it_did_not_make_is_left_alone(self):
+        folder = self.root / "bash-completions"
+        folder.mkdir()
+        (folder / COMMAND).write_text("my own completion")
+
+        result = self.install("--bash-completions-dir", str(folder))
+
+        self.assertEqual((folder / COMMAND).read_text(), "my own completion")
+        self.assertIn("bash tab completion was not installed", result.stderr)
+        self.assertNotIn("Open a new terminal", result.stdout)
+        self.assertTrue(self.link.is_symlink())
+
+    def test_uninstall_removes_the_bash_completion_link_it_made_and_nothing_else(self):
+        folder = self.root / "bash-completions"
+        self.install("--bash-completions-dir", str(folder))
+        (folder / "other").write_text("unrelated")
+
+        result = self.install("--bash-completions-dir", str(folder), "--uninstall")
+
+        self.assertFalse((folder / COMMAND).exists())
+        self.assertTrue((folder / "other").exists())
+        self.assertIn("Removed", result.stdout)
+
+    def test_an_existing_completion_file_it_did_not_make_is_left_alone(self):
+        folder = self.root / "completions"
+        folder.mkdir()
+        (folder / f"_{COMMAND}").write_text("my own completion")
+
+        result = self.install("--zsh-completions-dir", str(folder))
+
+        self.assertEqual((folder / f"_{COMMAND}").read_text(), "my own completion")
+        self.assertIn("tab completion was not installed", result.stderr)
+        self.assertTrue(self.link.is_symlink())  # the command itself is still installed
+
+    def test_installing_again_keeps_one_working_completion_link(self):
+        folder = self.root / "completions"
+        self.install("--zsh-completions-dir", str(folder))
+
+        self.install("--zsh-completions-dir", str(folder))
+
+        self.assertTrue((folder / f"_{COMMAND}").resolve().is_file())
+
+    def test_uninstall_removes_the_completion_link_it_made_and_nothing_else(self):
+        folder = self.root / "completions"
+        self.install("--zsh-completions-dir", str(folder))
+        (folder / "_other").write_text("unrelated")
+
+        result = self.install("--zsh-completions-dir", str(folder), "--uninstall")
+
+        self.assertFalse((folder / f"_{COMMAND}").exists())
+        self.assertTrue((folder / "_other").exists())
+        self.assertIn("Removed", result.stdout)
+
+    def test_uninstall_leaves_a_completion_file_it_did_not_make(self):
+        folder = self.root / "completions"
+        folder.mkdir()
+        (folder / f"_{COMMAND}").write_text("my own completion")
+
+        self.install("--zsh-completions-dir", str(folder), "--uninstall")
+
+        self.assertEqual((folder / f"_{COMMAND}").read_text(), "my own completion")
+
     def test_explains_how_to_fix_the_path_when_needed(self):
         missing = self.install()
         found = self.install(on_path=True)
@@ -128,7 +289,12 @@ class InstallTests(FakeToolsTestCase):
         self.assertIn(f"Try it: {COMMAND} --help", found.stdout)
 
     def test_unknown_options_and_missing_values_are_reported(self):
-        for args, message in ((["--frobnicate"], "Unknown option"), (["--dir"], "needs a folder")):
+        for args, message in (
+            (["--frobnicate"], "Unknown option"),
+            (["--dir"], "needs a folder"),
+            (["--zsh-completions-dir"], "needs a folder"),
+            (["--bash-completions-dir"], "needs a folder"),
+        ):
             with self.subTest(args=args):
                 result = subprocess.run(
                     ["bash", str(self.script_dir / "install.sh"), *args],

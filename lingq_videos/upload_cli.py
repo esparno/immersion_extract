@@ -159,8 +159,8 @@ def upload_command(argv: list[str]) -> int:
         return 130
 
 
-def courses_command(argv: list[str]) -> int:
-    """Run the courses command, which lists your LingQ courses with their numbers."""
+def build_courses_parser() -> argparse.ArgumentParser:
+    """Define the options of the courses command."""
     parser = argparse.ArgumentParser(
         prog=_prog("courses"),
         description="List your LingQ courses and their numbers, for the --course-id option. "
@@ -174,7 +174,12 @@ def courses_command(argv: list[str]) -> int:
         metavar="CODE",
         help=f"LingQ language code (default: the language setting in {CONFIG_FILENAME})",
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def courses_command(argv: list[str]) -> int:
+    """Run the courses command, which lists your LingQ courses with their numbers."""
+    args = build_courses_parser().parse_args(argv)
     try:
         settings = load_settings(PROJECT_DIR / CONFIG_FILENAME)
         language = args.language or settings.language
