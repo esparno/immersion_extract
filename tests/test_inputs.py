@@ -258,22 +258,44 @@ class SavedStateTests(TempDirTestCase):
         with self.assertRaises(errors.WorkflowError):
             runs.check_layout(self.dir, runs.OLD_PLAYLIST_MARKERS)
 
-    def test_the_limit_rules_are_the_same_for_every_kind_of_run(self):
-        options = settings.Options(
-            "ko", [], False, None, "never", ("manual",), "srt", "bulk", limit=2
-        )
+    def options(self, **more):
+        return settings.Options("ko", [], False, None, "never", ("manual",), "srt", "bulk", **more)
+
+    def test_the_skip_and_limit_rules_are_the_same_for_every_kind_of_run(self):
+        options = self.options(limit=2)
         forced = settings.Options(
             "ko", [], True, None, "never", ("manual",), "srt", "bulk", limit=2
         )
         tally = runs.Tally()
 
-        self.assertEqual(runs.apply_limit(tally, options, "[1/9]", True, "a"), "skip")
+        self.assertEqual(runs.choose_action(tally, options, "[1/9]", True, "a"), "skip")
         self.assertEqual(tally.skipped, 1)
-        self.assertEqual(runs.apply_limit(tally, options, "[2/9]", False, "b"), "run")
+        self.assertEqual(runs.choose_action(tally, options, "[2/9]", False, "b"), "run")
         tally.processed = 2
-        self.assertEqual(runs.apply_limit(tally, options, "[3/9]", False, "c"), "stop")
+        self.assertEqual(runs.choose_action(tally, options, "[3/9]", False, "c"), "stop")
         # A forced run doesn't skip finished videos, but still stops at the limit.
-        self.assertEqual(runs.apply_limit(tally, forced, "[4/9]", True, "d"), "stop")
+        self.assertEqual(runs.choose_action(tally, forced, "[4/9]", True, "d"), "stop")
+
+    def test_without_a_limit_finished_videos_are_still_skipped_and_nothing_stops_the_run(self):
+        options = self.options(limit=None)
+        tally = runs.Tally()
+        tally.processed = 500
+
+        self.assertEqual(runs.choose_action(tally, options, "[1/9]", True, "a"), "skip")
+        self.assertEqual(runs.choose_action(tally, options, "[2/9]", False, "b"), "run")
+
+    def test_a_rebuild_skips_nothing_but_still_stops_at_the_limit(self):
+        rebuild = self.options(rebuild=True, limit=1)
+        tally = runs.Tally()
+
+        self.assertEqual(runs.choose_action(tally, rebuild, "[1/9]", True, "a"), "run")
+        tally.processed = 1
+        self.assertEqual(runs.choose_action(tally, rebuild, "[2/9]", True, "b"), "stop")
+
+    def test_a_forced_run_without_a_limit_skips_nothing(self):
+        forced = settings.Options("ko", [], True, None, "never", ("manual",), "srt", "bulk")
+
+        self.assertEqual(runs.choose_action(runs.Tally(), forced, "[1/9]", True, "a"), "run")
 
     def test_already_processed_depends_on_status_language_and_retry(self):
         failed = {"status": "failed", "language": "ko"}
@@ -284,6 +306,16 @@ class SavedStateTests(TempDirTestCase):
         self.assertFalse(runs.already_processed(failed, "es"))
         self.assertFalse(runs.already_processed({"status": "processing", "language": "ko"}, "ko"))
         self.assertFalse(runs.already_processed({}, "ko"))
+
+    def test_without_a_limit_only_complete_episodes_count_as_processed(self):
+        done = {"status": "complete", "language": "ko"}
+        partial = {"status": "partial", "language": "ko"}
+        failed = {"status": "failed", "language": "ko"}
+
+        self.assertTrue(runs.already_processed(done, "ko", only_complete=True))
+        self.assertFalse(runs.already_processed(partial, "ko", only_complete=True))
+        self.assertFalse(runs.already_processed(failed, "ko", only_complete=True))
+        self.assertTrue(runs.already_processed(partial, "ko"))  # with a limit they still count
 
 
 class TranscriptErrorTests(unittest.TestCase):

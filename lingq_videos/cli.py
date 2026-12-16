@@ -79,8 +79,8 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         "--limit",
         type=int,
         metavar="COUNT",
-        help="Process at most COUNT videos this run, skipping any that an earlier run "
-        "already processed, so the next run continues where this one stopped. "
+        help="Process at most COUNT new videos this run, so the next run continues where this "
+        "one stopped (videos an earlier run finished are skipped and don't count). "
         f"0 means no limit (default: {CONFIG_FILENAME} setting, else no limit)",
     )
     what.add_argument(
@@ -93,6 +93,13 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         "--retry",
         action="store_true",
         help="With --limit, don't skip videos that failed or only partly worked earlier",
+    )
+    what.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="Process videos an earlier run finished again, reusing the downloads and "
+        "transcripts already saved, so changed settings such as priority or caption_variants "
+        "apply to them. Without it, finished videos are skipped",
     )
     transcription = parser.add_argument_group("language and transcription")
     transcription.add_argument(
@@ -116,8 +123,8 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
     transcription.add_argument(
         "--force",
         action="store_true",
-        help="Re-run MacWhisper even if a saved transcript exists, and allow switching a "
-        "folder to a different language",
+        help="Re-run MacWhisper even if a saved transcript exists, process finished videos "
+        "again (like --rebuild), and allow switching a folder to a different language",
     )
     output = parser.add_argument_group("where the files go")
     output.add_argument(
@@ -295,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
             layout=layout,
             limit=limit,
             retry=args.retry,
+            rebuild=args.rebuild,
             reverse=reverse,
             upload=_upload_choices(
                 args, settings, layout, has_group=bool(args.playlist) or layout == "bulk"

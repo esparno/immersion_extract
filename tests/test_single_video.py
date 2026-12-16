@@ -84,7 +84,7 @@ class SingleVideoTests(SingleVideoTestCase):
         self.assertEqual(info.read_text(encoding="utf-8"), expected)
 
         info.write_text("out of date", encoding="utf-8")
-        self.run_script(urls)
+        self.run_script(urls, "--rebuild")
         self.assertEqual(info.read_text(encoding="utf-8"), expected)
 
     def test_default_url_file_is_read_from_beside_the_script(self):
@@ -105,7 +105,7 @@ class SingleVideoTests(SingleVideoTestCase):
         for options, browser in cases:
             with self.subTest(options=options):
                 self.log.unlink(missing_ok=True)
-                self.run_script(urls, *options)
+                self.run_script(urls, "--force", *options)  # the same video, so don't skip it
 
                 yt_dlp_calls = self.calls("yt-dlp")
                 self.assertTrue(yt_dlp_calls)
@@ -220,7 +220,7 @@ class TranscriptSettingTests(SingleVideoTestCase):
         self.write_config(
             transcription={"macwhisper": "never"}, **{"import": {"priority": "macwhisper, manual"}}
         )
-        self.run_script(urls)
+        self.run_script(urls, "--rebuild")
 
         self.assertEqual(self.report("both")["import_source"], "macwhisper")
         self.assertIn("I think so", self.srt("both"))
@@ -443,6 +443,30 @@ class LimitTests(SingleVideoTestCase):
         result = self.run_script(urls, "-n", "2")
         self.assertEqual(self.downloads(), 4)  # nothing left to do
         self.assertNotIn("Reached --limit", result.stdout)
+
+    def test_a_second_run_without_a_limit_skips_finished_videos_in_a_url_list(self):
+        urls = self.write_urls("both", "manual")
+        self.run_script(urls)
+        downloads = self.downloads()
+        lookups = len(self.calls("yt-dlp", "-J"))
+
+        result = self.run_script(urls)
+
+        self.assertEqual(self.downloads(), downloads)
+        self.assertEqual(len(self.calls("yt-dlp", "-J")), lookups)  # YouTube wasn't asked again
+        self.assertEqual(result.stdout.count("Skipped download"), 2)
+        self.assertIn("2 downloads skipped", result.stdout)
+
+    def test_a_failed_video_in_a_url_list_is_tried_again_without_a_limit(self):
+        urls = self.write_urls("both", "missing")
+        self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"] = "__missing"
+        self.run_script(urls, "--macwhisper", "always", expect=1)
+        del self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"]
+
+        result = self.run_script(urls, "--macwhisper", "always")
+
+        self.assertEqual(result.stdout.count("Skipped download"), 1)  # only the finished one
+        self.assertTrue((self.video_folder("missing") / f"{STEM}.srt").is_file())
 
     def test_limit_applies_to_the_bulk_layout_too(self):
         urls = self.write_urls("both", "auto", "missing")
@@ -717,7 +741,7 @@ class LanguageRunTests(SingleVideoTestCase):
         self.assertEqual((self.extras() / "manual.track").read_text(), "es-mx")
 
         self.write_config(languages__es={"caption_variants": "\n    es-es"})
-        self.run_script(urls, "--language", "es")
+        self.run_script(urls, "--language", "es", "--rebuild")
 
         self.assertEqual((self.extras() / "manual.track").read_text(), "es-es")
         downloads = [c for c in self.calls("yt-dlp", "--write-subs") if "es-es" in c]

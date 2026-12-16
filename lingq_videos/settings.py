@@ -99,6 +99,7 @@ class Options:
     layout: str
     limit: int | None = None
     retry: bool = False
+    rebuild: bool = False  # process videos an earlier run finished again, using what is saved
     reverse: bool = False  # process the videos last to first
     profile: LanguageProfile = None  # type: ignore[assignment]  # set from the language
     upload: UploadChoices = UploadChoices()

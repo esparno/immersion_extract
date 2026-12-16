@@ -108,13 +108,13 @@ class PlaylistTests(FakeToolsTestCase):
 
         # Only one episode has manual captions, so the other two no longer qualify.
         self.write_config(**{"import": {"priority": "manual"}})
-        self.run_script("--pl", PLAYLIST_URL, expect=1)
+        self.run_script("--pl", PLAYLIST_URL, "--rebuild", expect=1)
 
         self.assertEqual(self.bulk_names(), [f"{MANUAL_STEM}.mp3", f"{MANUAL_STEM}.srt"])
         self.assertEqual(len(list(extras.rglob("*.mp3"))), 2)
 
         self.write_config(**{"import": {"priority": "manual, macwhisper"}})
-        self.run_script("--pl", PLAYLIST_URL)
+        self.run_script("--pl", PLAYLIST_URL, "--rebuild")
 
         self.assertEqual(self.bulk_names(), names)
         self.assertEqual(list(extras.rglob("*.mp3")), [])
@@ -168,6 +168,89 @@ class PlaylistTests(FakeToolsTestCase):
         report = self.summary()
         self.assertEqual((report["total"], report["processed"]), (3, 1))
         self.assertEqual(report["skipped_already_processed"], 2)
+
+    def info_lookups(self):
+        """The calls that ask YouTube about one video."""
+        return [c for c in self.calls("yt-dlp") if "-J" in c and "--no-playlist" in c]
+
+    def test_a_second_run_without_a_limit_skips_finished_episodes_without_asking_youtube(self):
+        self.run_script("--pl", PLAYLIST_URL)
+        looked_up = len(self.info_lookups())
+        files = self.bulk_names()
+
+        result = self.run_script("--pl", PLAYLIST_URL)
+
+        self.assertEqual(len(self.info_lookups()), looked_up)  # nothing was looked up again
+        self.assertEqual(self.bulk_names(), files)
+        self.assertEqual(result.stdout.count("Skipped download"), 3)
+        self.assertIn("3 downloads skipped", result.stdout)
+        report = self.summary()
+        self.assertEqual((report["processed"], report["skipped_already_processed"]), (0, 3))
+
+    def test_a_failed_episode_is_tried_again_by_a_run_without_a_limit(self):
+        self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"] = "missing"  # one episode fails, with a report
+        self.run_script("--pl", PLAYLIST_URL, "--macwhisper", "always", expect=1)
+        self.assertEqual(len(self.bulk_names()), 4)
+        del self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"]
+
+        self.run_script("--pl", PLAYLIST_URL, "--macwhisper", "always")
+
+        self.assertEqual(len(self.bulk_names()), 6)
+        report = self.summary()
+        self.assertEqual(
+            (report["processed"], report["skipped_already_processed"], report["complete"]),
+            (1, 2, 1),
+        )
+
+    def test_with_a_limit_a_failed_episode_is_skipped_until_retry_is_given(self):
+        self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"] = "missing"
+        self.run_script("--pl", PLAYLIST_URL, "--macwhisper", "always", expect=1)
+        del self.env["FAKE_MW_FAIL_IF_PATH_CONTAINS"]
+
+        self.run_script("--pl", PLAYLIST_URL, "--macwhisper", "always", "--limit", "5")
+        self.assertEqual(len(self.bulk_names()), 4)  # skipped, not tried again
+
+        self.run_script("--pl", PLAYLIST_URL, "--macwhisper", "always", "--limit", "5", "--retry")
+        self.assertEqual(len(self.bulk_names()), 6)
+
+    def test_force_processes_finished_episodes_again_even_without_a_limit(self):
+        self.run_script("--pl", PLAYLIST_URL)
+        looked_up = len(self.info_lookups())
+
+        result = self.run_script("--pl", PLAYLIST_URL, "--force")
+
+        self.assertEqual(len(self.info_lookups()), looked_up + 3)
+        self.assertNotIn("Skipped download", result.stdout)
+
+    def test_rebuild_processes_finished_episodes_again_without_downloading_or_transcribing(self):
+        self.run_script("--pl", PLAYLIST_URL)
+        looked_up = len(self.info_lookups())
+        audio = len(self.calls("yt-dlp", "--extract-audio"))
+        transcripts = len(self.calls("mw"))
+
+        result = self.run_script("--pl", PLAYLIST_URL, "--rebuild")
+
+        self.assertNotIn("Skipped download", result.stdout)
+        self.assertEqual(len(self.info_lookups()), looked_up + 3)  # each was looked at again
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), audio)  # not downloaded
+        self.assertEqual(len(self.calls("mw")), transcripts)  # not transcribed again
+
+    def test_rebuild_applies_to_finished_episodes_even_when_a_limit_is_set(self):
+        self.run_script("--pl", PLAYLIST_URL)
+
+        result = self.run_script("--pl", PLAYLIST_URL, "--rebuild", "--limit", "2")
+
+        self.assertNotIn("Skipped download", result.stdout)
+        self.assertIn("Reached --limit 2", result.stdout)  # the limit still caps the run
+
+    def test_new_episodes_are_processed_after_the_finished_ones_are_skipped(self):
+        self.run_script("--pl", PLAYLIST_URL, "--limit", "2")  # two of the three
+
+        result = self.run_script("--pl", PLAYLIST_URL)  # no limit
+
+        self.assertEqual(len(self.bulk_names()), 6)
+        self.assertEqual(result.stdout.count("Skipped download"), 2)
+        self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 3)
 
     def test_playlist_limit_comes_from_the_config_file(self):
         self.write_config(limits={"playlist": 2})
