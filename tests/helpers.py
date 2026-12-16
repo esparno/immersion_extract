@@ -84,6 +84,7 @@ class FakeToolsTestCase(unittest.TestCase):
         )
         for name in ("run_lingq_videos.sh", "install.sh"):
             shutil.copy2(ROOT / name, self.script_dir)
+        shutil.copytree(ROOT / "completions", self.script_dir / "completions")
         self.command = [sys.executable, "-m", "lingq_videos"]
 
         bin_dir = self.root / "bin"

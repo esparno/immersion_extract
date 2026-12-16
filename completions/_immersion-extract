@@ -1,0 +1,76 @@
+#compdef immersion-extract
+# Tab completion for immersion-extract: its options, the upload and courses commands (each with
+# its own options), and the fixed choices. install.sh puts this file where zsh looks for it.
+# A test checks that every option the program has is listed here.
+
+# Language codes to suggest. Any other code can still be typed.
+_immersion-extract-languages() {
+  local -a codes=(ko es fr de it ja pt pt-BR zh)
+  _wanted codes expl 'language code' compadd -a codes
+}
+
+_immersion-extract() {
+  # upload and courses are commands of their own, but only as the first word.
+  if (( CURRENT > 2 )); then
+    case $words[2] in
+      upload) _immersion-extract-upload; return ;;
+      courses) _immersion-extract-courses; return ;;
+    esac
+  fi
+
+  local state
+  _arguments \
+    '(- *)'{-h,--help}'[show the help message and exit]' \
+    '(--playlist --pl)'{--playlist=,--pl=}'[process an entire playlist]:playlist URL: ' \
+    '(-l --language)'{-l+,--language=}'[transcript language code]:code:_immersion-extract-languages' \
+    '--output-dir=[where to save (default: the config.ini setting)]:folder:_files -/' \
+    '--layout=[bulk: one folder of pairs; episode: a folder per video]:layout:(bulk episode)' \
+    '--batch-name=[name for the folder of a URL-list run in the bulk layout]:name: ' \
+    '(-n --limit)'{-n+,--limit=}'[process at most COUNT videos this run (0: no limit)]:count: ' \
+    '(--no-reverse)--reverse[process the videos last to first]' \
+    '(--reverse)--no-reverse[turn off a config.ini setting that reverses the order]' \
+    '--retry[with --limit, do not skip videos that failed or only partly worked]' \
+    '--model=[override the MacWhisper model ID for this run]:model ID: ' \
+    '--macwhisper=[when to transcribe]:mode:(always no_manual missing_any never)' \
+    '(-b --browser --cookies-from-browser --no-browser-cookies)'{-b+,--browser=,--cookies-from-browser=}'[use cookies from this browser]:browser:(chrome firefox safari brave edge)' \
+    '(-b --browser --cookies-from-browser --no-browser-cookies)--no-browser-cookies[do not pass browser cookies]' \
+    '--force[re-run MacWhisper even if a saved transcript exists]' \
+    '(--no-upload)--upload[upload the episodes to LingQ after downloading]' \
+    '(--upload --upload-all)--no-upload[do not upload to LingQ]' \
+    '(--no-upload)--upload-all[also upload episodes from earlier runs, before this run'\''s downloads]' \
+    '(--course-id)--course-name=[the LingQ course to upload to, by name]:course name: ' \
+    '(--course-name)--course-id=[the LingQ course to upload to, by number]:course number: ' \
+    '1: :->first'
+
+  if [[ $state == first ]]; then
+    _alternative \
+      'commands:command:((upload\:"send a finished folder to LingQ" courses\:"list your LingQ courses and their numbers"))' \
+      'files:URL list file:_files'
+  fi
+}
+
+_immersion-extract-upload() {
+  words=("${(@)words[2,-1]}")  # the words after "upload", so the folder is the first
+  (( CURRENT-- ))
+  _arguments \
+    '(- *)'{-h,--help}'[show the help message and exit]' \
+    '(--course-id)--course-name=[the course to upload to, by name]:course name: ' \
+    '(--course-name)--course-id=[the course to upload to, by number]:course number: ' \
+    '(-l --language)'{-l+,--language=}'[LingQ language code]:code:_immersion-extract-languages' \
+    '(-n --limit)'{-n+,--limit=}'[upload at most COUNT lessons this run (0: no limit)]:count: ' \
+    '--request-mb=[largest request to send, in megabytes]:megabytes: ' \
+    '--output-dir=[where to look for a folder given by name]:folder:_files -/' \
+    '--dry-run[show what would be uploaded without sending anything]' \
+    '1:folder of a playlist or batch run:_files -/'
+}
+
+_immersion-extract-courses() {
+  words=("${(@)words[2,-1]}")  # the words after "courses"
+  (( CURRENT-- ))
+  _arguments \
+    '(- *)'{-h,--help}'[show the help message and exit]' \
+    '(-l --language)'{-l+,--language=}'[LingQ language code]:code:_immersion-extract-languages' \
+    '1:only courses whose title contains this: '
+}
+
+_immersion-extract "$@"

@@ -243,8 +243,8 @@ class CommandLineTests(UploadTestCase):
     def test_the_main_help_points_to_the_other_commands(self):
         result = self.run_module("--help")
 
-        self.assertIn("upload --help", result.stdout)
-        self.assertIn("courses", result.stdout)
+        self.assertIn("upload FOLDER", result.stdout)
+        self.assertIn("courses [TEXT]", result.stdout)
 
     def test_each_command_has_its_own_help(self):
         upload_help = self.run_module("upload", "--help").stdout
