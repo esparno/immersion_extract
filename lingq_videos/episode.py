@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import macwhisper, tools, youtube
+from . import macwhisper, sources, tools
 from .quality import audit
 from .errors import ProRequiredError
 from .files import (
@@ -22,7 +22,7 @@ from .files import (
 from .grouping import count_overlong_cues, group_macwhisper_cues
 from .languages import LanguageProfile, same_language
 from .settings import TRANSCRIPT_FORMATS, Options
-from .subtitles import Cue, parse_srt, render_srt
+from .subtitles import Cue, render_srt
 
 
 class Transcripts:
@@ -92,49 +92,6 @@ def _forget_other_language(extras_dir: Path, previous: object, profile: Language
         if path.is_file() and path.name.startswith(("manual", "auto", "macwhisper")):
             path.unlink()
     print(f"    Saved captions were for {previous}; fetching them again for {profile.code}")
-
-
-def _fetch_track(
-    url: str, kind: str, code: str, saved: Path, extras_dir: Path, options: Options
-) -> None:
-    """Download one caption track to `saved`, replacing a file saved from a different track."""
-    track_file = saved.with_suffix(".track")
-    if is_valid_file(saved) and (
-        not track_file.is_file() or track_file.read_text(encoding="utf-8") != code
-    ):
-        saved.unlink()  # saved from a different variant, or before variants were recorded
-    youtube.download_youtube_subtitles(url, code, extras_dir, options.cookies, kind, saved.name)
-    save_text_atomic(track_file, code)
-
-
-def _collect_captions(
-    found: Transcripts, url: str, info: dict[str, Any], extras_dir: Path, options: Options
-) -> None:
-    """Download and check the manual and automatic YouTube captions."""
-    for kind in youtube.CAPTION_KINDS:
-        code, extra = youtube.plan_captions(info, options.profile, kind)
-        saved = extras_dir / f"{kind}.srt"
-        if code is None and not is_valid_file(saved):
-            found.sources[kind] = {"status": "not_available"}
-            continue
-        try:
-            if code is not None:
-                _fetch_track(url, kind, code, saved, extras_dir, options)
-                print(f"    Captions [{kind}]: {code}", flush=True)
-            cues = parse_srt(saved.read_text(encoding="utf-8-sig"), cleanup=options.profile.cleanup)
-            found.add(kind, cues)
-        except Exception as exc:
-            found.fail(kind, exc)
-            continue
-        if extra:  # kept for reference; not checked or used for the import
-            try:
-                other = extras_dir / f"{kind}.{extra}.srt"
-                youtube.download_youtube_subtitles(
-                    url, extra, extras_dir, options.cookies, kind, other.name
-                )
-                print(f"    Also saved [{kind}]: {extra}", flush=True)
-            except Exception as exc:
-                print(f"    Could not save the {extra} captions: {exc}", file=sys.stderr)
 
 
 def _collect_macwhisper(found: Transcripts, mp3: Path, extras_dir: Path, options: Options) -> None:
@@ -215,12 +172,9 @@ def process_episode(
     report_file = extras_dir / REPORT_FILE
     previous = read_saved_json(report_file).get("language")
     _forget_other_language(extras_dir, previous, options.profile)
-    for message in (
-        youtube.language_warning(info, options.profile),
-        youtube.caption_hint(info, options.profile),
-    ):
-        if message:
-            print(f"    {message}", flush=True)
+    source = sources.source_for(url)
+    for message in source.notices(info, options):
+        print(f"    {message}", flush=True)
     report = _new_report(url, info, stem, options)
     write_json(report_file, report)
     try:
@@ -228,12 +182,12 @@ def process_episode(
         mp3 = (
             delivered_mp3
             if is_valid_file(delivered_mp3)
-            else youtube.download_mp3(
-                url, extras_dir if pairs_only else deliver_dir, options.cookies, f"{stem}.mp3"
+            else source.download_audio(
+                url, extras_dir if pairs_only else deliver_dir, f"{stem}.mp3", options
             )
         )
         found = Transcripts(tools.audio_duration_ms(mp3), report["sources"], options.profile)
-        _collect_captions(found, url, info, extras_dir, options)
+        source.collect_captions(found, url, info, extras_dir, options)
         _collect_macwhisper(found, mp3, extras_dir, options)
         chosen = _deliver(
             found, mp3, delivered_mp3, deliver_dir / f"{stem}.srt", extras_dir, options, pairs_only

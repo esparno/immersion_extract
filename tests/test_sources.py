@@ -1,0 +1,114 @@
+"""Tests for the layer that asks "where does this episode come from?" (YouTube so far)."""
+
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from helpers import ROOT  # noqa: F401  (makes lingq_videos importable)
+
+from lingq_videos import settings, sources, youtube
+
+COOKIES = ["--cookies-from-browser", "chrome"]
+PROFILE = object()  # stands in for the run's language profile
+
+
+def options():
+    return settings.Options(
+        "ko", COOKIES, False, None, "never", ("manual",), "srt", "bulk", profile=PROFILE
+    )
+
+
+class SourceForTests(unittest.TestCase):
+    def test_every_link_belongs_to_the_youtube_source_for_now(self):
+        for url in (
+            "https://www.youtube.com/watch?v=abc123",
+            "https://youtu.be/abc123",
+            "https://www.youtube.com/playlist?list=PL123",
+            "https://example.com/anything",
+        ):
+            with self.subTest(url=url):
+                self.assertIs(sources.source_for(url), sources.YOUTUBE)
+
+    def test_the_youtube_source_provides_everything_the_program_asks_of_a_source(self):
+        self.assertIsInstance(sources.YOUTUBE, sources.Source)
+        self.assertEqual(sources.YOUTUBE.name, "youtube")
+
+
+class EpisodeIdTests(unittest.TestCase):
+    def test_a_video_link_has_its_id_in_any_form(self):
+        for url in (
+            "https://www.youtube.com/watch?v=abc_-123&list=PL1",
+            "https://youtu.be/abc_-123",
+            "https://www.youtube.com/shorts/abc_-123",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(sources.episode_id(url), "abc_-123")
+
+    def test_a_link_that_is_not_an_episode_has_no_id(self):
+        self.assertIsNone(sources.episode_id("https://www.youtube.com/playlist?list=PL1"))
+        self.assertIsNone(sources.episode_id("not a link"))
+
+    def test_the_module_function_and_the_source_agree(self):
+        url = "https://www.youtube.com/watch?v=abc123"
+
+        self.assertEqual(sources.episode_id(url), sources.YOUTUBE.episode_id(url))
+
+
+class YouTubeSourceTests(unittest.TestCase):
+    """The source hands each job to the YouTube code with the run's own cookies and profile."""
+
+    def test_episode_details_are_fetched_with_the_runs_cookies(self):
+        with mock.patch.object(youtube, "get_info", return_value={"id": "x"}) as get_info:
+            info = sources.YOUTUBE.get_info("https://youtu.be/x", options())
+
+        self.assertEqual(info, {"id": "x"})
+        get_info.assert_called_once_with("https://youtu.be/x", COOKIES)
+
+    def test_a_playlist_is_listed_with_the_runs_cookies(self):
+        listing = ({"id": "PL1"}, [{"id": "x", "title": "T", "url": "u"}])
+        with mock.patch.object(youtube, "get_playlist_info", return_value=listing) as get_list:
+            result = sources.YOUTUBE.list_show("https://youtube.com/playlist?list=PL1", options())
+
+        self.assertEqual(result, listing)
+        get_list.assert_called_once_with("https://youtube.com/playlist?list=PL1", COOKIES)
+
+    def test_audio_is_downloaded_into_the_folder_under_the_name_given(self):
+        folder = Path("/somewhere")
+        with mock.patch.object(youtube, "download_mp3", return_value=folder / "a.mp3") as download:
+            result = sources.YOUTUBE.download_audio(
+                "https://youtu.be/x", folder, "a.mp3", options()
+            )
+
+        self.assertEqual(result, folder / "a.mp3")
+        download.assert_called_once_with("https://youtu.be/x", folder, COOKIES, "a.mp3")
+
+    def test_the_notices_are_only_the_messages_there_are_in_order(self):
+        for warning, hint, expected in (
+            ("wrong language", "try captions", ["wrong language", "try captions"]),
+            (None, "try captions", ["try captions"]),
+            ("wrong language", None, ["wrong language"]),
+            (None, None, []),
+        ):
+            with (
+                self.subTest(warning=warning, hint=hint),
+                mock.patch.object(youtube, "language_warning", return_value=warning) as lang,
+                mock.patch.object(youtube, "caption_hint", return_value=hint) as caption,
+            ):
+                self.assertEqual(sources.YOUTUBE.notices({"id": "x"}, options()), expected)
+                lang.assert_called_once_with({"id": "x"}, PROFILE)
+                caption.assert_called_once_with({"id": "x"}, PROFILE)
+
+    def test_captions_are_collected_by_the_youtube_code(self):
+        found = object()
+        with mock.patch.object(youtube, "collect_captions") as collect:
+            sources.YOUTUBE.collect_captions(
+                found, "https://youtu.be/x", {"id": "x"}, Path("e"), options()
+            )
+
+        collect.assert_called_once_with(
+            found, "https://youtu.be/x", {"id": "x"}, Path("e"), options()
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

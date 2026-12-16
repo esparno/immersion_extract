@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import autoupload, youtube
+from . import autoupload, sources
 from .episode import process_episode
 from .errors import ProRequiredError, WorkflowError
 from .files import (
@@ -95,7 +95,7 @@ def already_processed_url(
     only_complete: bool = False,
 ) -> bool:
     """True if this video's folder holds a finished report from an earlier run."""
-    video_id = youtube.video_id_from_url(url)
+    video_id = sources.episode_id(url)
     if not video_id:
         return False
     for folder in base_dir.glob(f"*__{slug(video_id)}{suffix}"):
@@ -109,7 +109,7 @@ def saved_episode_report(
     folder: Path, layout: str, names: dict[str, str], episode: dict[str, str]
 ) -> dict[str, Any]:
     """Find an episode's report from an earlier run, or return nothing."""
-    video_id = episode.get("id") or youtube.video_id_from_url(episode["url"])
+    video_id = episode.get("id") or sources.episode_id(episode["url"])
     stem = names.get(video_id or "")
     if not stem:
         return {}
@@ -225,7 +225,7 @@ def _check_episode(
     done = already_processed(
         saved, options.language, options.retry, only_complete=not options.limit
     )
-    video_id = episode.get("id") or youtube.video_id_from_url(episode["url"])
+    video_id = episode.get("id") or sources.episode_id(episode["url"])
     status = autoupload.upload_status(contents, video_id, names.get(video_id or ""))
     action = choose_action(
         tally, options, label, done, str(saved.get("title") or episode["title"]), status
@@ -249,7 +249,9 @@ def _process_one(
 ) -> dict[str, Any]:
     """Process one episode of a collection, turning an unexpected error into a failed result."""
     try:
-        info = known_info.get(episode["url"]) or youtube.get_info(episode["url"], options.cookies)
+        info = known_info.get(episode["url"]) or sources.source_for(episode["url"]).get_info(
+            episode["url"], options
+        )
         episode.setdefault("id", str(info["id"]))
         # Favor the exact full video title over possible flat-list placeholders.
         episode["title"] = clean_title(info.get("title"), episode["title"])
@@ -408,7 +410,7 @@ def process_collection(
 def process_video(url: str, base_dir: Path, options: Options) -> dict[str, Any]:
     """Process one video into its own folder (URL-list mode)."""
     print(f"\nChecking: {url}", flush=True)
-    info = youtube.get_info(url, options.cookies)
+    info = sources.source_for(url).get_info(url, options)
     video_id = slug(str(info["id"]))
     title = clean_title(info.get("title"), UNTITLED_VIDEO)
     # The ID suffix finds the same folder again even if the video is renamed.
@@ -430,7 +432,7 @@ def process_video(url: str, base_dir: Path, options: Options) -> dict[str, Any]:
 
 def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int:
     """Process every video in a playlist into a folder named after it."""
-    info, episodes = youtube.get_playlist_info(playlist_url, options.cookies)
+    info, episodes = sources.source_for(playlist_url).list_show(playlist_url, options)
     playlist_id = slug(str(info.get("id") or "playlist"))
     title = clean_title(info.get("title"), "YouTube Playlist")
     # Reuse an existing playlist folder by ID even if YouTube renamed the playlist.
@@ -456,7 +458,7 @@ def process_url_batch(
     else:
         print(f"\nChecking: {urls[0]}", flush=True)
         try:
-            known_info[urls[0]] = youtube.get_info(urls[0], options.cookies)
+            known_info[urls[0]] = sources.source_for(urls[0]).get_info(urls[0], options)
         except WorkflowError as exc:
             raise WorkflowError(
                 f"Cannot name the folder after the first video ({exc}); use --batch-name"
@@ -465,7 +467,7 @@ def process_url_batch(
     episodes = []
     for url in urls:
         episode = {"url": url, "title": url}
-        if video_id := youtube.video_id_from_url(url):
+        if video_id := sources.episode_id(url):
             episode["id"] = video_id
         episodes.append(episode)
     return process_collection(
@@ -481,7 +483,7 @@ def process_url_batch(
 
 def video_folders(url: str, base_dir: Path, suffix: str) -> list[Path]:
     """The folders an earlier run made for this video (a URL-list run's folder for each video)."""
-    video_id = youtube.video_id_from_url(url)
+    video_id = sources.episode_id(url)
     return sorted(base_dir.glob(f"*__{slug(video_id)}{suffix}")) if video_id else []
 
 
@@ -513,7 +515,7 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
             folder_suffix(options),
             only_complete=not options.limit,
         )
-        status = autoupload.upload_status(contents, youtube.video_id_from_url(url), None)
+        status = autoupload.upload_status(contents, sources.episode_id(url), None)
         action = choose_action(tally, options, label, done, url, status)
         if action == "skip":
             continue
