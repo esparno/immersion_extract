@@ -293,7 +293,8 @@ class CourseChoiceTests(AutoUploadTestCase):
 
         self.assertIn("(existing course 777, 3 lessons)", self.import_line(result))
         self.assertEqual(self.lingq.requests, [])
-        self.assertIn("Skipped (already in the course)", result.stdout)
+        # The downloads are skipped too, so there is nothing to upload and nothing to say about it.
+        self.assertEqual(result.stdout.count("Skipped download, upload complete"), 3)
 
     def test_a_playlist_title_with_punctuation_finds_the_course_of_that_exact_name(self):
         self.lingq.courses.append({"id": 60, "title": PLAYLIST_COURSE})

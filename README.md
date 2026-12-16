@@ -150,15 +150,16 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--language CODE`, `-l CODE` | Transcript language, as a code such as `ko`, `es`, `fr`, `ja` or `pt-BR` | `language` under `[output]` in `config.ini`; an error if neither is set |
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
 | `--model MODEL_ID` | Override the MacWhisper model | `config.ini` setting, else the app's selection |
-| `-n COUNT`, `--limit COUNT` | Process at most COUNT videos, skipping the download of ones an earlier run already did; `0` means no limit | `config.ini` setting, else no limit |
+| `-n COUNT`, `--limit COUNT` | Process at most COUNT new videos, so the next run continues where this one stopped (videos an earlier run finished are skipped and don't count); `0` means no limit | `config.ini` setting, else no limit |
 | `--reverse` / `--no-reverse` | Process the videos last to first; with `--limit`, the limit counts from the end of the list | `config.ini` setting, else off |
 | `--retry` | With `--limit`, retry videos that failed or only partly worked | Off |
+| `--rebuild` | Process videos an earlier run finished again, reusing the downloads and transcripts already saved, so changed settings apply to them (see below) | Off |
 | `--layout {bulk,episode}` | Organize output as one folder of pairs, or a folder per video | `config.ini` setting, else `bulk` for playlists and `episode` for URL lists |
 | `--batch-name NAME` | Folder name for a URL-list run with the bulk layout | The first video's title |
 | `--macwhisper MODE` | When to transcribe: `always`, `no_manual`, `missing_any`, `never` | `config.ini` setting, else `no_manual` |
 | `--browser NAME`, `-b NAME`, `--cookies-from-browser NAME` | Browser from which yt-dlp reads cookies | `chrome` |
 | `--no-browser-cookies` | Disable browser cookie extraction | Off |
-| `--force` | Re-run MacWhisper even if a transcript is saved; with `--limit`, also stop skipping processed videos | Off |
+| `--force` | Re-run MacWhisper even if a transcript is saved, and process finished videos again (like `--rebuild`) | Off |
 | `--upload` / `--no-upload` | Upload the episodes to LingQ after downloading, or not (see [Uploading to LingQ](#uploading-to-lingq)) | `upload_bulk` or `upload_episode` under `[lingq]`, whichever matches the layout, else off |
 | `--upload-all` | Also upload episodes from earlier runs that are not in the course yet, first (turns uploading on) | Off |
 | `--course-name NAME`, `--course-id ID` | The LingQ course to upload to, by name (added to if it exists, made if not) or by number | The playlist or batch name; required for a URL list in the episode layout |
@@ -402,10 +403,10 @@ The built-in checks validate cue timing and that the SRT matches the transcript.
 
 ## Rerunning and recovering from failures
 
-- Rerun with the same input, language and destination to reuse downloaded MP3s, captions and MacWhisper transcripts. Video details are still fetched from YouTube.
-- To work through a long list in steps, use `--limit`: `-n 10` processes 10 videos, and running it again does the next 10. A video counts as processed once an earlier run finished it, even if it failed. Add `--retry` to try failed videos again (successful ones are still skipped), or run without `--limit`. `--force` also redoes the transcription.
-- Changing `priority` and rerunning replaces the SRT using what is already saved.
-- Use `--force` to transcribe again, for example after changing models. It does not download audio or captions again.
+- Rerun with the same input, language and destination to continue where an earlier run stopped. Videos an earlier run finished are skipped without asking YouTube about them (the run says `Skipped download`), and a video that failed is tried again, reusing any MP3s, captions and MacWhisper transcripts already saved.
+- To work through a long list in steps, use `--limit`: `-n 10` processes 10 new videos, and running it again does the next 10. With a limit, a video that failed or only partly worked is also skipped (so failures don't use up the limit again and again); add `--retry` to try those again.
+- **Changed a setting? Use `--rebuild`.** A finished video isn't looked at again, so a new `priority`, `caption_variants`, `macwhisper` mode or any of the subtitle settings under `[languages]` (such as `max_chars`) doesn't reach it on its own. `--rebuild` processes finished videos again using what is already saved: the SRT is rebuilt, and a different caption track is fetched if you now prefer one. Saved audio, captions and transcripts are reused, so nothing is downloaded or transcribed again unless a video is missing something your settings now call for (for example a MacWhisper transcript, after switching `macwhisper` to `always`). Lessons already uploaded to LingQ are not replaced.
+- Use `--force` to transcribe again, for example after changing models. It also processes finished videos again, and does not download audio or captions again.
 - A folder holds one language. Codes for the same language (`es` and `es-MX`) count as one. To process the same videos in a different language, use a different `--output-dir`, or add `--force` to switch the folder: saved captions and transcripts from the old language are then redone.
 - One failed episode does not stop the run. Check `report.json` in the playlist or batch folder (bulk layout), or `Extras/report.json` in a video's folder (episode layout).
 

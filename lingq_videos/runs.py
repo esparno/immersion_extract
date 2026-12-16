@@ -71,19 +71,28 @@ def check_layout(folder: Path, old_markers: tuple[str, ...]) -> None:
         )
 
 
-def already_processed(report: dict[str, Any], language: str, retry: bool = False) -> bool:
+def already_processed(
+    report: dict[str, Any], language: str, retry: bool = False, only_complete: bool = False
+) -> bool:
     """True if an earlier run finished this episode.
 
-    Failed and partly successful episodes count too, unless retry is set.
+    Failed and partly successful episodes count too, unless retry is set or only_complete says
+    that just a complete one does. (Without a limit, a failed episode is tried again at once.
+    With one, it is left alone, or it would use up the limit on every run.)
     """
-    finished = ("complete",) if retry else ("complete", "partial", "failed")
+    finished = ("complete",) if retry or only_complete else ("complete", "partial", "failed")
     return report.get("status") in finished and same_language(
         str(report.get("language") or ""), language
     )
 
 
 def already_processed_url(
-    url: str, base_dir: Path, language: str, retry: bool, suffix: str = ""
+    url: str,
+    base_dir: Path,
+    language: str,
+    retry: bool,
+    suffix: str = "",
+    only_complete: bool = False,
 ) -> bool:
     """True if this video's folder holds a finished report from an earlier run."""
     video_id = youtube.video_id_from_url(url)
@@ -91,7 +100,7 @@ def already_processed_url(
         return False
     for folder in base_dir.glob(f"*__{slug(video_id)}{suffix}"):
         report = read_saved_json(folder / EXTRAS_FOLDER / REPORT_FILE)
-        if already_processed(report, language, retry):
+        if already_processed(report, language, retry, only_complete):
             return True
     return False
 
@@ -181,27 +190,28 @@ class Tally:
             self.used_auto.append(episode["title"])
 
 
-def apply_limit(
+def choose_action(
     tally: Tally, options: Options, label: str, done: bool, name: str, upload_status: str = ""
 ) -> str:
-    """With --limit, decide whether to "skip" this video, "stop" the run, or "run" it.
+    """Decide whether to "skip" this video, "stop" the run, or "run" it.
 
-    A video an earlier run already processed is skipped and doesn't count toward the limit.
-    The line says how its upload stands when uploading is on ("upload complete" or
-    "not uploaded").
+    A video an earlier run already finished is skipped (unless --rebuild or --force) and
+    doesn't count toward the limit. With --limit, the run stops once that many videos have
+    been processed. The skip line says how the video's upload stands when uploading is on
+    ("upload complete" or "not uploaded").
     """
-    if done and not options.force:
+    if done and not (options.force or options.rebuild):
         tally.skipped += 1
         status = f", {upload_status}" if upload_status else ""
         print(f"{label} Skipped download{status}: {name}")
         return "skip"
-    if tally.processed >= options.limit:
+    if options.limit and tally.processed >= options.limit:
         print(f"Reached --limit {options.limit}; run again to continue.")
         return "stop"
     return "run"
 
 
-def _check_limit(
+def _check_episode(
     episode: dict[str, str],
     label: str,
     folder: Path,
@@ -210,12 +220,14 @@ def _check_limit(
     tally: Tally,
     contents: autoupload.CourseContents | None = None,
 ) -> str:
-    """Apply --limit to an episode of a playlist or batch."""
+    """Decide what to do with an episode of a playlist or batch (see choose_action)."""
     saved = saved_episode_report(folder, options.layout, names, episode)
-    done = already_processed(saved, options.language, options.retry)
+    done = already_processed(
+        saved, options.language, options.retry, only_complete=not options.limit
+    )
     video_id = episode.get("id") or youtube.video_id_from_url(episode["url"])
     status = autoupload.upload_status(contents, video_id, names.get(video_id or ""))
-    action = apply_limit(
+    action = choose_action(
         tally, options, label, done, str(saved.get("title") or episode["title"]), status
     )
     if action == "skip":
@@ -366,12 +378,11 @@ def process_collection(
     ordered = episodes[::-1] if options.reverse else episodes
     for index, episode in enumerate(ordered, 1):
         label = f"[{index}/{len(episodes)}]"
-        if options.limit:
-            action = _check_limit(episode, label, folder, names, options, tally, contents)
-            if action == "skip":
-                continue
-            if action == "stop":
-                break
+        action = _check_episode(episode, label, folder, names, options, tally, contents)
+        if action == "skip":
+            continue
+        if action == "stop":
+            break
         tally.processed += 1
         print(f"{label} {episode['title']}", flush=True)
         result = _process_one(
@@ -494,16 +505,20 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     ordered = urls[::-1] if options.reverse else urls
     for i, url in enumerate(ordered, 1):
         label = f"[{i}/{len(urls)}]"
-        if options.limit:
-            done = already_processed_url(
-                url, base_dir, options.language, options.retry, folder_suffix(options)
-            )
-            status = autoupload.upload_status(contents, youtube.video_id_from_url(url), None)
-            action = apply_limit(tally, options, label, done, url, status)
-            if action == "skip":
-                continue
-            if action == "stop":
-                break
+        done = already_processed_url(
+            url,
+            base_dir,
+            options.language,
+            options.retry,
+            folder_suffix(options),
+            only_complete=not options.limit,
+        )
+        status = autoupload.upload_status(contents, youtube.video_id_from_url(url), None)
+        action = choose_action(tally, options, label, done, url, status)
+        if action == "skip":
+            continue
+        if action == "stop":
+            break
         tally.processed += 1
         print(label, flush=True)
         try:

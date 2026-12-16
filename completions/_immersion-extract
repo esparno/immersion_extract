@@ -30,6 +30,7 @@ _immersion-extract() {
     '(--no-reverse)--reverse[process the videos last to first]' \
     '(--reverse)--no-reverse[turn off a config.ini setting that reverses the order]' \
     '--retry[with --limit, do not skip videos that failed or only partly worked]' \
+    '--rebuild[process finished videos again, using what is saved]' \
     '--model=[override the MacWhisper model ID for this run]:model ID: ' \
     '--macwhisper=[when to transcribe]:mode:(always no_manual missing_any never)' \
     '(-b --browser --cookies-from-browser --no-browser-cookies)'{-b+,--browser=,--cookies-from-browser=}'[use cookies from this browser]:browser:(chrome firefox safari brave edge)' \
