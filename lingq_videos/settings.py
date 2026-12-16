@@ -42,7 +42,7 @@ CONFIG_KEYS = {
     "limits": {"playlist", "urls", "upload", "upload_request_mb"},
     "order": {"reverse_playlist", "reverse_urls"},
     "import": {"priority"},
-    "lingq": {"api_key"},
+    "lingq": {"api_key", "upload_bulk", "upload_episode"},
 }
 
 
@@ -58,6 +58,8 @@ class Settings:
     language: str | None
     languages: LanguageSettings
     lingq_api_key: str | None  # [lingq] api_key; the LINGQ_API_KEY variable is used first
+    upload_bulk: bool  # upload to LingQ after a download in the bulk layout
+    upload_episode: bool  # the same for the episode layout
     playlist_layout: str
     urls_layout: str
     playlist_limit: int | None
@@ -66,6 +68,20 @@ class Settings:
     upload_request_mb: float | None  # largest upload request in MB (None: the built-in size)
     playlist_reverse: bool
     urls_reverse: bool
+
+
+@dataclass(frozen=True)
+class UploadChoices:
+    """Whether a download run also uploads to LingQ, and how."""
+
+    enabled: bool = False
+    layout: str = "bulk"  # which layout's setting turns it on, named in the "not saved" message
+    key: str | None = None  # the LingQ API key
+    course_id: int | None = None  # --course-id
+    course_name: str | None = None  # --course-name; else the playlist or batch name
+    upload_all: bool = False  # also upload episodes from earlier runs, first
+    request_mb: float | None = None  # largest upload request; None is the built-in size
+    limit: int | None = None  # most lessons to upload in a run; None is all
 
 
 @dataclass(frozen=True)
@@ -84,6 +100,7 @@ class Options:
     retry: bool = False
     reverse: bool = False  # process the videos last to first
     profile: LanguageProfile = None  # type: ignore[assignment]  # set from the language
+    upload: UploadChoices = UploadChoices()
 
     def __post_init__(self) -> None:
         if self.profile is None:
@@ -202,6 +219,8 @@ def load_settings(config_file: Path) -> Settings:
             "language": language_code(values["language"]) if "language" in values else None,
             "languages": parse_language_sections(language_sections),
             "lingq_api_key": values.get("api_key"),
+            "upload_bulk": _yes_no(values, "upload_bulk"),
+            "upload_episode": _yes_no(values, "upload_episode"),
         }
     except ValueError as exc:
         raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc

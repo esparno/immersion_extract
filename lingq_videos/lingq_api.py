@@ -13,6 +13,7 @@ import os
 import re
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib import error, parse
@@ -32,6 +33,19 @@ LINK_WAITS = (0.0, 1.0, 3.0, 8.0)  # seconds before each try at putting a video 
 
 class RequestTooLargeError(WorkflowError):
     """LingQ refused an import request, or hung up on it, because it was too big."""
+
+
+class NotFoundError(WorkflowError):
+    """LingQ has no such thing (HTTP 404), for example a course number that doesn't exist."""
+
+
+@dataclass(frozen=True)
+class CourseLesson:
+    """A lesson that is already in a course."""
+
+    id: int
+    title: str
+    video: str | None  # its YouTube link, if it has one
 
 
 def base_url() -> str:
@@ -66,6 +80,8 @@ def _http_error(exc: error.HTTPError, doing: str) -> WorkflowError:
         return WorkflowError(
             f"LingQ refused the API key (HTTP {exc.code}). Check {API_KEY_VARIABLE}."
         )
+    if exc.code == 404:
+        return NotFoundError(f"LingQ could not find what {doing} asked for (HTTP 404)")
     detail = _readable(exc.read().decode("utf-8", errors="replace"))
     return WorkflowError(f"LingQ rejected {doing} (HTTP {exc.code}): {detail}")
 
@@ -119,53 +135,49 @@ def patch_json(key: str, path: str, body: dict[str, Any]) -> None:
     _send(request, "the update")
 
 
-def _list_items(key: str, path: str, query: str) -> list[tuple[int, str]]:
-    """Every (id, title) in one of LingQ's paged lists."""
-    items: list[tuple[int, str]] = []
+def _list_results(key: str, path: str, query: str) -> list[dict[str, Any]]:
+    """Every entry of one of LingQ's paged lists."""
+    results: list[dict[str, Any]] = []
     for page in range(1, MAX_PAGES + 1):
         reply = get_json(key, f"{path}?page={page}&page_size=100&{query}")
-        for item in reply.get("results") or []:
-            if isinstance(item, dict) and isinstance(item.get("id"), int):
-                items.append((item["id"], str(item.get("title") or "")))
+        results += [i for i in reply.get("results") or [] if isinstance(i, dict)]
         if not reply.get("next"):
             break
-    return items
+    return results
 
 
-def list_courses(key: str, language: str, search: str | None = None) -> list[tuple[int, str]]:
-    """Your courses in a language as (id, title), most recently used first.
-
-    A search word keeps the courses whose title contains it, ignoring capitals.
-    """
-    courses = _list_items(
+def list_courses(key: str, language: str) -> list[tuple[int, str]]:
+    """Your courses in a language as (id, title), most recently used first."""
+    results = _list_results(
         key, f"/api/v3/{parse.quote(language)}/collections/my/", "sort=recentUsed"
     )
-    if search:
-        courses = [c for c in courses if search.casefold() in c[1].casefold()]
-    return courses
+    return [(c["id"], str(c.get("title") or "")) for c in results if isinstance(c.get("id"), int)]
 
 
-def list_lessons(key: str, language: str, course_id: int) -> list[tuple[int, str]]:
-    """The lessons of a course as (id, title)."""
-    path = f"/api/v3/{parse.quote(language)}/collections/{course_id}/lessons/"
-    return _list_items(key, path, "sortBy=pos")
+def find_courses_named(key: str, language: str, name: str) -> list[tuple[int, str]]:
+    """Your courses whose title is exactly this name, ignoring capitals and outer spaces."""
+    wanted = " ".join(name.split()).casefold()
+    return [c for c in list_courses(key, language) if " ".join(c[1].split()).casefold() == wanted]
 
 
-def resolve_course(value: str, key: str, language: str) -> int:
-    """A course ID from a number, or from a course's title (looked up on LingQ)."""
-    if value.strip().isdigit():
-        return int(value)
-    matches = list_courses(key, language, value)
-    exact = [c for c in matches if c[1].casefold() == value.strip().casefold()]
-    matches = exact or matches
-    if not matches:
-        raise WorkflowError(
-            f"No {language} course has {value!r} in its title. List them with the courses command."
-        )
-    if len(matches) > 1:
-        listing = "\n".join(f"  {course_id}  {title}" for course_id, title in matches[:10])
-        raise WorkflowError(f"More than one course matches {value!r}; use its number:\n{listing}")
-    return matches[0][0]
+def course_details(key: str, language: str, course_id: int) -> tuple[str, int]:
+    """A course's title and how many lessons it has; NotFoundError if there is no such course."""
+    base = f"/api/v3/{parse.quote(language)}/collections/{course_id}/"
+    title = str(get_json(key, base).get("title") or "")
+    count = get_json(key, f"{base}lessons/?page=1&page_size=1").get("count")
+    return title, count if isinstance(count, int) else 0
+
+
+def list_course_lessons(key: str, language: str, course_id: int) -> list[CourseLesson]:
+    """The lessons of a course, with their YouTube links if they have them."""
+    results = _list_results(
+        key, f"/api/v3/{parse.quote(language)}/collections/{course_id}/lessons/", "sortBy=pos"
+    )
+    return [
+        CourseLesson(item["id"], str(item.get("title") or ""), item.get("videoUrl") or None)
+        for item in results
+        if isinstance(item.get("id"), int)
+    ]
 
 
 def set_video_link(key: str, language: str, lesson_id: int, link: str) -> None:

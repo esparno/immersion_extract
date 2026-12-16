@@ -37,6 +37,25 @@ class ConfigFileTests(unittest.TestCase):
         with self.assertRaises(errors.WorkflowError):
             self.load("[lingq]\ntoken = abc\n")
 
+    def test_uploading_is_off_unless_a_layout_setting_turns_it_on(self):
+        defaults = settings.load_settings(self.config)
+        self.assertEqual((defaults.upload_bulk, defaults.upload_episode), (False, False))
+
+        loaded = self.load("[lingq]\nupload_bulk = yes\nupload_episode = no\n")
+        self.assertEqual((loaded.upload_bulk, loaded.upload_episode), (True, False))
+
+        loaded = self.load("[lingq]\nupload_episode = TRUE\n")
+        self.assertEqual((loaded.upload_bulk, loaded.upload_episode), (False, True))
+
+        with self.assertRaises(errors.WorkflowError):
+            self.load("[lingq]\nupload_bulk = maybe\n")
+
+    def test_the_example_config_does_not_turn_uploading_on(self):
+        example = settings.load_settings(ROOT / "config.example.ini")
+
+        self.assertEqual((example.upload_bulk, example.upload_episode), (False, False))
+        self.assertIsNone(example.lingq_api_key)
+
     def test_the_upload_limit_setting(self):
         self.assertIsNone(settings.load_settings(self.config).upload_limit)
         self.assertEqual(self.load("[limits]\nupload = 3\n").upload_limit, 3)

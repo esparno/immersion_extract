@@ -1,4 +1,4 @@
-"""The `upload` and `courses` commands, which send a finished bulk folder to LingQ."""
+"""The `upload` and `courses` commands, which send a finished folder's lessons to LingQ."""
 
 from __future__ import annotations
 
@@ -7,19 +7,11 @@ import os
 import sys
 from pathlib import Path
 
+from . import lingq_api, upload
 from .errors import WorkflowError
-from .lingq_api import find_api_key, list_courses, resolve_course
-from .settings import CONFIG_FILENAME, PROJECT_DIR, Settings, language_argument, load_settings
-from .upload import (
-    DEFAULT_REQUEST_MB,
-    MIB,
-    Plan,
-    folder_language,
-    lingq_language,
-    make_plan,
-    pending_links,
-    run_upload,
-)
+from .lingq_api import find_api_key
+from .settings import CONFIG_FILENAME, PROJECT_DIR, language_argument, load_settings
+from .upload import DEFAULT_REQUEST_MB, MIB, Target
 
 
 def _prog(command: str) -> str:
@@ -31,24 +23,26 @@ def build_upload_parser() -> argparse.ArgumentParser:
     """Define the options of the upload command."""
     parser = argparse.ArgumentParser(
         prog=_prog("upload"),
-        description="Upload a bulk folder's MP3/SRT pairs to LingQ as the lessons of a course. "
-        "The API key comes from the LINGQ_API_KEY environment variable, or api_key under "
-        f"[lingq] in {CONFIG_FILENAME}.",
+        description="Upload the MP3/SRT pairs of a finished playlist or batch folder to LingQ "
+        "as the lessons of a course. Lessons already in the course are skipped. The API key "
+        f"comes from the LINGQ_API_KEY environment variable, or api_key under [lingq] in "
+        f"{CONFIG_FILENAME}.",
     )
     parser.add_argument(
         "folder",
         type=Path,
-        help="The bulk folder (one with LingQ_Bulk_Import in it), or its name in the output folder",
+        help="The folder of a playlist or batch run, or its name in the output folder",
     )
     parser.add_argument(
-        "--course",
-        metavar="ID_OR_NAME",
-        help="Add the lessons to this existing course instead of making a new one: its number "
-        "(in its LingQ address, or from the courses command) or its title",
+        "--course-name",
+        help="The course to upload to, by name: added to if you have one with exactly this "
+        "name, made if not (default: the folder's name, shortened to fit)",
     )
     parser.add_argument(
-        "--title",
-        help="Name for a new course (default: the folder's name, shortened to fit)",
+        "--course-id",
+        type=int,
+        metavar="ID",
+        help="The course to upload to, by number (see the courses command)",
     )
     parser.add_argument(
         "--language",
@@ -82,7 +76,8 @@ def build_upload_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Show what would be uploaded without sending anything",
+        help="Show what would be uploaded without sending anything (with an API key, the "
+        "course is checked so lessons already in it are shown as skipped)",
     )
     return parser
 
@@ -97,83 +92,60 @@ def _find_folder(name: Path, output_dir: Path) -> Path:
     return folder.resolve()
 
 
-def _choose_course(args: argparse.Namespace, folder: Path, settings: Settings) -> int | None:
-    """The course number from --course, which may be given as a number or as a title."""
-    if args.course is None:
-        return None
-    if args.course.strip().isdigit():
-        return int(args.course)
-    language = folder_language(folder, args.language)
-    course = resolve_course(args.course, find_api_key(settings.lingq_api_key), language)
-    print(f"Course {args.course!r} is number {course}")
-    return course
-
-
-def _describe_plan(plan: Plan, record: dict, folder: Path) -> list[str]:
-    """Print what the plan will do; return the titles that will be given a YouTube link."""
-    count = sum(len(request) for request in plan.requests)
-    target = (
-        f"course {plan.course_id}" if plan.course_id else f"a new course, {plan.course_title!r}"
-    )
-    print(f"{folder.name}: {count} lessons to upload to {target} ({plan.language})")
-    if plan.already_sent:
-        print(f"  {plan.already_sent} already uploaded, skipped")
+def _print_requests(plan: upload.UploadPlan) -> None:
+    """Print what a dry run would send, request by request."""
+    for title, why in plan.skipped:
+        print(f"  Skipped ({why}): {title}")
     if plan.left_for_later:
-        print(f"  {plan.left_for_later} more left for the next run (limit)")
-    for note in plan.notes:
-        print(f"  Note: {note}")
-    linking = pending_links(plan, record, plan.course_id)
-    if linking:
-        print(f"  YouTube links to add to {len(linking)} lessons")
-    unlinked = [
-        lesson
-        for request in plan.requests
-        for _, lesson in request
-        if lesson.title not in plan.links
-    ]
-    if unlinked:
-        print(f"  No YouTube link found for {len(unlinked)} of the lessons to upload")
-    return linking
-
-
-def _print_requests(plan: Plan) -> None:
-    """Print each request of a plan with its lessons, for a dry run."""
+        print(f"  {plan.left_for_later} more would be left for the next run (limit)")
     for number, request in enumerate(plan.requests, 1):
         total = sum(lesson.size for _, lesson in request) / MIB
         print(f"  Request {number}: {len(request)} lessons, {total:.0f} MB")
         for position, lesson in request:
             print(f"    {position:>3}. {lesson.title}  ({lesson.size / MIB:.1f} MB)")
+    missing = [lesson for _, lesson in sum(plan.requests, []) if not lesson.link]
+    if missing:
+        print(f"  No YouTube link found for {len(missing)} of these lessons")
 
 
 def upload_command(argv: list[str]) -> int:
     """Run the upload command; return the exit status."""
     args = build_upload_parser().parse_args(argv)
     try:
-        if args.course and args.title:
-            raise WorkflowError("--title names a new course; it can't be used with --course")
+        if args.course_name and args.course_id is not None:
+            raise WorkflowError("Use either --course-name or --course-id, not both")
         settings = load_settings(PROJECT_DIR / CONFIG_FILENAME)
         folder = _find_folder(args.folder, args.output_dir or settings.output_dir)
+        lessons, notes = upload.find_lessons(folder)
+        language = upload.folder_language(folder, args.language)
         limit = args.limit if args.limit is not None else settings.upload_limit
+        limit = limit if limit and limit > 0 else None
         megabytes = args.request_mb if args.request_mb is not None else settings.upload_request_mb
-        plan, record = make_plan(
-            folder,
-            language=args.language,
-            course=_choose_course(args, folder, settings),
-            title=args.title,
-            limit=limit if limit and limit > 0 else None,
-            request_bytes=int((megabytes or DEFAULT_REQUEST_MB) * MIB),
-        )
-        linking = _describe_plan(plan, record, folder)
+        request_bytes = int((megabytes or DEFAULT_REQUEST_MB) * MIB)
+        name = args.course_name or upload.default_course_title(folder)
+        if args.dry_run and not os.environ.get("LINGQ_API_KEY") and not settings.lingq_api_key:
+            key, target = "", Target(language, None, upload.course_title(name))
+            print(f"{folder.name}: {len(lessons)} lessons (no API key: the course isn't checked)")
+        else:
+            key = find_api_key(settings.lingq_api_key)
+            target = upload.resolve_target(
+                key, language, course_id=args.course_id, course_name=name
+            )
+            print(f"{folder.name} — {target.describe()}")
+        for note in notes:
+            print(f"  Note: {note}")
         if args.dry_run:
-            _print_requests(plan)
+            in_course = (
+                lingq_api.list_course_lessons(key, language, target.course_id)
+                if target.course_id is not None
+                else []
+            )
+            _print_requests(upload.make_plan(lessons, in_course, request_bytes, limit))
             print("Dry run: nothing was sent.")
             return 0
-        if not plan.requests and not linking:
-            print("Nothing to upload.")
-            return 0
-        status = run_upload(folder, plan, record, find_api_key(settings.lingq_api_key))
-        print("Finished." if not status else "Finished, but some lessons were not uploaded.")
-        return status
+        result = upload.run_upload(key, target, lessons, request_bytes=request_bytes, limit=limit)
+        upload.print_summary(result)
+        return 1 if result.has_problems else 0
     except WorkflowError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
@@ -186,8 +158,8 @@ def courses_command(argv: list[str]) -> int:
     """Run the courses command, which lists your LingQ courses with their numbers."""
     parser = argparse.ArgumentParser(
         prog=_prog("courses"),
-        description="List your LingQ courses and their numbers, for the upload command's "
-        "--course. The API key comes from LINGQ_API_KEY or [lingq] in config.ini.",
+        description="List your LingQ courses and their numbers, for the --course-id option. "
+        "The API key comes from LINGQ_API_KEY or [lingq] in config.ini.",
     )
     parser.add_argument("search", nargs="?", help="Only courses whose title contains this")
     parser.add_argument(
@@ -205,8 +177,10 @@ def courses_command(argv: list[str]) -> int:
             raise WorkflowError(
                 f"No language set. Pass --language es, or set 'language' in {CONFIG_FILENAME}."
             )
-        language = lingq_language(language)
-        courses = list_courses(find_api_key(settings.lingq_api_key), language, args.search)
+        language = upload.lingq_language(language)
+        courses = lingq_api.list_courses(find_api_key(settings.lingq_api_key), language)
+        if args.search:
+            courses = [c for c in courses if args.search.casefold() in c[1].casefold()]
         for course_id, title in courses:
             print(f"{course_id}  {title}")
         found = str(len(courses)) if courses else "No"

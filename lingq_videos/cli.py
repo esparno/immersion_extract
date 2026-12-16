@@ -21,6 +21,8 @@ from .settings import (
     language_argument,
     load_settings,
 )
+from .lingq_api import find_api_key
+from .settings import Settings, UploadChoices
 from .tools import ensure_tools
 from .upload_cli import courses_command, upload_command
 
@@ -118,7 +120,68 @@ def build_parser() -> argparse.ArgumentParser:
         help="Re-run MacWhisper even if a saved transcript exists, and allow switching a "
         "folder to a different language",
     )
+    parser.add_argument(
+        "--upload",
+        action=argparse.BooleanOptionalAction,
+        help="Upload the episodes to LingQ after downloading, or not (--no-upload). "
+        f"Default: upload_bulk or upload_episode under [lingq] in {CONFIG_FILENAME}, "
+        "whichever matches the layout, else no. Needs a LingQ API key",
+    )
+    parser.add_argument(
+        "--upload-all",
+        action="store_true",
+        help="Also upload episodes from earlier runs that are not in the course yet, before "
+        "this run's downloads (implies --upload)",
+    )
+    parser.add_argument(
+        "--course-name",
+        help="The LingQ course to upload to, by name: added to if it exists, made if not "
+        "(default: the playlist or batch name; required for a URL list in the episode layout)",
+    )
+    parser.add_argument(
+        "--course-id",
+        type=int,
+        metavar="ID",
+        help="The LingQ course to upload to, by number (see the courses command)",
+    )
     return parser
+
+
+def _upload_choices(
+    args: argparse.Namespace, settings: Settings, layout: str, has_group: bool
+) -> UploadChoices:
+    """Decide whether this run uploads to LingQ, and check what uploading needs.
+
+    has_group is True when the run has a folder with a name of its own to use as the
+    course name: a playlist, or a URL list in the bulk layout.
+    """
+    if args.upload_all and args.upload is False:
+        raise WorkflowError("--upload-all can't be used with --no-upload")
+    if args.course_name and args.course_id is not None:
+        raise WorkflowError("Use either --course-name or --course-id, not both")
+    by_setting = settings.upload_bulk if layout == "bulk" else settings.upload_episode
+    enabled = args.upload_all or (by_setting if args.upload is None else args.upload)
+    key = None
+    if enabled:
+        if not has_group and not args.course_name and args.course_id is None:
+            raise WorkflowError(
+                "Uploading a URL list in the episode layout needs --course-name or "
+                "--course-id. Or pass --no-upload to skip uploading."
+            )
+        try:
+            key = find_api_key(settings.lingq_api_key)
+        except WorkflowError as exc:
+            raise WorkflowError(f"{exc} Or pass --no-upload to skip uploading.") from exc
+    return UploadChoices(
+        enabled=enabled,
+        layout=layout,
+        key=key,
+        course_id=args.course_id,
+        course_name=args.course_name,
+        upload_all=args.upload_all,
+        request_mb=settings.upload_request_mb,
+        limit=settings.upload_limit,
+    )
 
 
 def read_url_file(path: Path) -> list[str]:
@@ -196,6 +259,9 @@ def main(argv: list[str] | None = None) -> int:
             limit=limit,
             retry=args.retry,
             reverse=reverse,
+            upload=_upload_choices(
+                args, settings, layout, has_group=bool(args.playlist) or layout == "bulk"
+            ),
         )
         if profile.base not in TESTED_LANGUAGES:
             print(

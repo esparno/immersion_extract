@@ -47,11 +47,11 @@ class UploadKeyTests(UploadTestCase):
         result = self.upload(self.folder, expect=2)
 
         self.assertIn("refused the API key", result.stderr)
-        self.assertFalse((self.folder / "Extras" / upload.RECORD_FILE).exists())
+        self.assertEqual(self.lingq.requests, [])
 
     def test_another_error_shows_what_lingq_said(self):
         self.make_folder(["Uno"])
-        self.lingq.status = 500
+        self.lingq.import_status = 500
 
         result = self.upload(self.folder, expect=2)
 
@@ -59,7 +59,7 @@ class UploadKeyTests(UploadTestCase):
 
     def test_a_too_large_request_is_explained_without_raw_html(self):
         self.make_folder(["Uno", "Dos"])
-        self.lingq.status = 413
+        self.lingq.import_status = 413
         self.lingq.error_body = b"<html><title>413 Payload Too Large</title></html>"
 
         result = self.upload(self.folder, expect=2)
@@ -71,7 +71,7 @@ class UploadKeyTests(UploadTestCase):
 
     def test_a_dropped_connection_suggests_the_request_was_too_large(self):
         self.make_folder(["Uno"])
-        self.lingq.status = "drop"
+        self.lingq.import_status = "drop"
 
         result = self.upload(self.folder, expect=2)
 
@@ -80,7 +80,7 @@ class UploadKeyTests(UploadTestCase):
 
     def test_another_http_error_has_its_html_removed(self):
         self.make_folder(["Uno"])
-        self.lingq.status = 502
+        self.lingq.import_status = 502
         self.lingq.error_body = b"<html><body><h1>Bad Gateway</h1></body></html>"
 
         result = self.upload(self.folder, expect=2)
@@ -123,9 +123,9 @@ class UploadUnitTests(unittest.TestCase):
         lessons = [(1, upload.Lesson(t, Path(), Path())) for t in ("A", "B")]
         reply = {"lessons": [{"title": "B", "status": "error", "error": "bad"}]}
 
-        self.assertEqual(
-            upload.lesson_problems(reply, lessons), ["not mentioned in LingQ's reply", "bad"]
-        )
+        problems = [o.problem for o in upload.reply_outcomes(reply, lessons)]
+
+        self.assertEqual(problems, ["not mentioned in LingQ's reply", "bad"])
 
 
 class ApiHelperTests(unittest.TestCase):
@@ -169,8 +169,15 @@ class ApiHelperTests(unittest.TestCase):
         self.assertNotIn("<", readable)
         self.assertLessEqual(len(readable), 200)
 
-    def test_a_course_number_needs_no_lookup(self):
-        self.assertEqual(lingq_api.resolve_course(" 4242 ", "no-key-needed", "es"), 4242)
+    def test_course_names_are_compared_without_capitals_or_extra_spaces(self):
+        with patch.object(
+            lingq_api,
+            "list_courses",
+            return_value=[(1, "Quick  Imports"), (2, "Quick Imports 2"), (3, "quick imports")],
+        ):
+            found = lingq_api.find_courses_named("key", "es", " QUICK imports ")
+
+        self.assertEqual(found, [(1, "Quick  Imports"), (3, "quick imports")])
 
 
 class UploadFailureTests(UploadTestCase):
@@ -181,7 +188,7 @@ class UploadFailureTests(UploadTestCase):
         result = self.upload(self.folder, expect=2)
 
         self.assertIn("Could not reach LingQ", result.stderr)
-        self.assertFalse((self.folder / "Extras" / upload.RECORD_FILE).exists())
+        self.assertEqual(self.lingq.requests, [])
 
     def test_a_reply_that_is_not_json_stops_the_run(self):
         self.make_folder(["Uno"])
@@ -202,13 +209,14 @@ class UploadFailureTests(UploadTestCase):
     def test_the_course_id_may_be_inside_an_object(self):
         self.make_folder(["Uno"])
         self.lingq.course_id = 31
+        self.lingq.next_course_id = 31
         self.lingq.reply_text = json.dumps(
             {"collection": {"id": 31}, "lessons": [{"title": "Uno", "status": "success"}]}
         )
 
         self.upload(self.folder)
 
-        self.assertEqual(self.record()["course"], 31)
+        self.assertEqual(self.lingq.titles(31), ["Uno"])
 
     def test_a_run_with_a_refused_lesson_says_so_at_the_end(self):
         self.make_folder(["Uno", "Dos"])
@@ -216,7 +224,8 @@ class UploadFailureTests(UploadTestCase):
 
         result = self.upload(self.folder, expect=1)
 
-        self.assertIn("Finished, but some lessons were not uploaded", result.stdout)
+        self.assertIn("NOT UPLOADED: Dos: bad subtitles", result.stdout)
+        self.assertIn("Not uploaded or not finished (1):", result.stdout)
 
 
 class CommandLineTests(UploadTestCase):
@@ -241,9 +250,10 @@ class CommandLineTests(UploadTestCase):
         upload_help = self.run_module("upload", "--help").stdout
         courses_help = self.run_module("courses", "--help").stdout
 
-        for option in ("--course", "--limit", "--request-mb", "--dry-run", "--title"):
+        for option in ("--course-name", "--course-id", "--limit", "--request-mb", "--dry-run"):
             self.assertIn(option, upload_help)
-        self.assertNotIn("--batch-size", upload_help)
+        for gone in ("--batch-size", "--title", "--course "):
+            self.assertNotIn(gone, upload_help)
         self.assertIn("search", courses_help)
 
     def test_upload_needs_a_folder(self):

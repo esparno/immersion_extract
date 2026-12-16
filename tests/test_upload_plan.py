@@ -1,14 +1,20 @@
-"""Tests for planning an upload: reading a bulk folder and choosing what to send."""
+"""Tests for planning an upload: reading a folder and choosing what to send."""
 
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from fake_lingq import make_bulk_folder
 
-from lingq_videos import upload
+from lingq_videos import lingq_api, upload
 from lingq_videos.errors import WorkflowError
+from lingq_videos.lingq_api import CourseLesson, NotFoundError
+
+WATCH = "https://www.youtube.com/watch?v="
 
 
 class FolderTestCase(unittest.TestCase):
@@ -17,15 +23,19 @@ class FolderTestCase(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name) / "Mi Lista__PLX"
 
-    def make(self, stems, language="es"):
-        return make_bulk_folder(self.folder, stems, language)
+    def make(self, stems, language="es", layout="bulk"):
+        return make_bulk_folder(self.folder, stems, language, layout)
 
-    def plan(self, **kwargs):
-        defaults = {"language": None, "course": None, "title": None}
-        return upload.make_plan(self.folder, **(defaults | kwargs))
+    def titles(self, lessons):
+        return [lesson.title for lesson in lessons]
 
-    def sent_titles(self, plan):
-        return [lesson.title for request in plan.requests for _, lesson in request]
+
+def lesson(title, size=10, link=None):
+    """A lesson whose files are `size` bytes in all."""
+    directory = Path(tempfile.mkdtemp())
+    (directory / "a.mp3").write_bytes(b"x" * size)
+    (directory / "a.srt").write_bytes(b"")
+    return upload.Lesson(title, directory / "a.mp3", directory / "a.srt", link)
 
 
 class SmallHelperTests(unittest.TestCase):
@@ -44,13 +54,31 @@ class SmallHelperTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(upload.default_course_title(Path("/x") / name), title)
 
+    def test_a_course_name_that_fits_keeps_every_character_it_has(self):
+        for name in (
+            "El Colmex: conocimiento, ciencia y cultura",
+            "Korean conversations / 일상",
+            "Pasado | Presente? ¿Sí!",
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(upload.course_title(name), name)
+
+    def test_a_course_name_is_tidied_but_otherwise_kept(self):
+        self.assertEqual(upload.course_title("  Mi   curso \n nuevo "), "Mi curso nuevo")
+
+    def test_a_course_name_that_is_too_long_is_shortened_to_fit(self):
+        title = upload.course_title("Un curso de nombre larguísimo: " + "palabra " * 20)
+
+        self.assertLessEqual(len(title.encode()), upload.MAX_COURSE_TITLE_BYTES)
+        self.assertTrue(title.startswith("Un curso de nombre larguísimo"))
+
     def test_a_long_course_title_fits_the_byte_limit(self):
         title = upload.default_course_title(Path("/x") / ("Título muy largo " * 10 + "__PLid"))
 
         self.assertLessEqual(len(title.encode()), upload.MAX_COURSE_TITLE_BYTES)
 
     def test_watch_url_gives_the_plain_address_or_nothing(self):
-        plain = "https://www.youtube.com/watch?v=abcDEF12345"
+        plain = f"{WATCH}abcDEF12345"
         for url in (
             plain,
             "https://www.youtube.com/watch?v=abcDEF12345&list=PLx&index=4",
@@ -61,34 +89,55 @@ class SmallHelperTests(unittest.TestCase):
                 self.assertEqual(upload.watch_url(url), plain)
         self.assertIsNone(upload.watch_url("https://example.com/video"))
 
+    def test_a_target_describes_itself_as_new_or_existing(self):
+        self.assertEqual(
+            upload.Target("es", None, "Mi Curso").describe(),
+            'saving to LingQ course name = "Mi Curso" (new course)',
+        )
+        self.assertIn("(existing course 7, 1 lesson)", upload.Target("es", 7, "X", 1).describe())
+        self.assertIn("(existing course 7, 12 lessons)", upload.Target("es", 7, "X", 12).describe())
+
+
+class DefaultCourseTitleTests(FolderTestCase):
+    def test_the_playlists_real_title_is_used_when_the_folder_saved_it(self):
+        self.make(["Uno"])
+        (self.folder / "report.json").write_text(
+            json.dumps({"title": "El Colmex: conocimiento, ciencia y cultura"})
+        )
+
+        self.assertEqual(
+            upload.default_course_title(self.folder), "El Colmex: conocimiento, ciencia y cultura"
+        )
+
+    def test_without_a_saved_title_the_folder_name_is_used_without_its_id(self):
+        self.make(["Uno"])
+
+        self.assertEqual(upload.default_course_title(self.folder), "Mi Lista")
+
 
 class GroupingTests(unittest.TestCase):
-    def lesson(self, size):
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (directory / "a.mp3").write_bytes(b"x" * size)
-        (directory / "a.srt").write_bytes(b"")
-        return upload.Lesson("a", directory / "a.mp3", directory / "a.srt")
-
-    def sizes(self, requests):
-        return [[placed[0] for placed in request] for request in requests]
+    def groups(self, requests):
+        return [[position for position, _ in request] for request in requests]
 
     def test_nothing_to_send_makes_no_requests(self):
         self.assertEqual(upload.group_into_requests([], 100), [])
 
     def test_lessons_fill_a_request_up_to_its_size(self):
-        placed = [(i, self.lesson(40)) for i in range(1, 6)]
+        placed = [(i, lesson("a", 40)) for i in range(1, 6)]
 
-        self.assertEqual(self.sizes(upload.group_into_requests(placed, 100)), [[1, 2], [3, 4], [5]])
+        self.assertEqual(
+            self.groups(upload.group_into_requests(placed, 100)), [[1, 2], [3, 4], [5]]
+        )
 
     def test_lessons_that_exactly_fill_a_request_share_it(self):
-        placed = [(1, self.lesson(50)), (2, self.lesson(50))]
+        placed = [(1, lesson("a", 50)), (2, lesson("b", 50))]
 
-        self.assertEqual(self.sizes(upload.group_into_requests(placed, 100)), [[1, 2]])
+        self.assertEqual(self.groups(upload.group_into_requests(placed, 100)), [[1, 2]])
 
     def test_a_lesson_bigger_than_a_request_goes_alone(self):
-        placed = [(1, self.lesson(10)), (2, self.lesson(500)), (3, self.lesson(10))]
+        placed = [(1, lesson("a", 10)), (2, lesson("b", 500)), (3, lesson("c", 10))]
 
-        self.assertEqual(self.sizes(upload.group_into_requests(placed, 100)), [[1], [2], [3]])
+        self.assertEqual(self.groups(upload.group_into_requests(placed, 100)), [[1], [2], [3]])
 
 
 class LessonFindingTests(FolderTestCase):
@@ -97,8 +146,16 @@ class LessonFindingTests(FolderTestCase):
 
         lessons, notes = upload.find_lessons(self.folder)
 
-        self.assertEqual([lesson.title for lesson in lessons], ["Zeta", "Alfa", "Mike"])
+        self.assertEqual(self.titles(lessons), ["Zeta", "Alfa", "Mike"])
         self.assertEqual(notes, [])
+
+    def test_the_episode_layout_is_read_from_a_folder_for_each_episode(self):
+        self.make(["Zeta", "Alfa"], layout="episode")
+
+        lessons, _ = upload.find_lessons(self.folder)
+
+        self.assertEqual(self.titles(lessons), ["Zeta", "Alfa"])
+        self.assertEqual(lessons[0].audio, self.folder / "Zeta" / "Zeta.mp3")
 
     def test_files_missing_from_the_list_come_last_alphabetically(self):
         self.make(["Zeta", "Alfa"])
@@ -108,7 +165,7 @@ class LessonFindingTests(FolderTestCase):
 
         lessons, _ = upload.find_lessons(self.folder)
 
-        self.assertEqual([lesson.title for lesson in lessons], ["Zeta", "Alfa", "Bb", "Yy"])
+        self.assertEqual(self.titles(lessons), ["Zeta", "Alfa", "Bb", "Yy"])
 
     def test_a_file_without_its_partner_is_left_out_with_a_note(self):
         self.make(["Uno", "Dos", "Tres"])
@@ -117,7 +174,7 @@ class LessonFindingTests(FolderTestCase):
 
         lessons, notes = upload.find_lessons(self.folder)
 
-        self.assertEqual([lesson.title for lesson in lessons], ["Uno"])
+        self.assertEqual(self.titles(lessons), ["Uno"])
         self.assertEqual(sorted(notes), ["Dos: no subtitles, left out", "Tres: no audio, left out"])
 
     def test_a_name_over_the_title_limit_is_left_out(self):
@@ -128,10 +185,10 @@ class LessonFindingTests(FolderTestCase):
         self.assertEqual(lessons, [])
         self.assertIn("name is over 60 bytes", notes[0])
 
-    def test_a_folder_without_the_bulk_folder_is_refused(self):
+    def test_a_folder_that_is_not_from_a_run_is_refused(self):
         self.folder.mkdir()
 
-        with self.assertRaisesRegex(WorkflowError, "not a bulk import"):
+        with self.assertRaisesRegex(WorkflowError, "not a folder made by a playlist or batch"):
             upload.find_lessons(self.folder)
 
     def test_names_waiting_to_be_shortened_are_refused(self):
@@ -141,6 +198,13 @@ class LessonFindingTests(FolderTestCase):
         with self.assertRaisesRegex(WorkflowError, "final names"):
             upload.find_lessons(self.folder)
 
+    def test_each_lesson_carries_its_video_link(self):
+        self.make(["Uno", "Dos"])
+
+        lessons, _ = upload.find_lessons(self.folder)
+
+        self.assertEqual([x.link for x in lessons], [f"{WATCH}vid000", f"{WATCH}vid001"])
+
 
 class LinkFindingTests(FolderTestCase):
     def test_links_come_from_the_episode_list_by_video(self):
@@ -148,13 +212,7 @@ class LinkFindingTests(FolderTestCase):
 
         links = upload.find_links(self.folder, {"Uno", "Dos"})
 
-        self.assertEqual(
-            links,
-            {
-                "Uno": "https://www.youtube.com/watch?v=vid000",
-                "Dos": "https://www.youtube.com/watch?v=vid001",
-            },
-        )
+        self.assertEqual(links, {"Uno": f"{WATCH}vid000", "Dos": f"{WATCH}vid001"})
 
     def test_a_name_that_is_not_asked_for_gets_no_link(self):
         self.make(["Uno", "Dos"])
@@ -179,7 +237,7 @@ class LinkFindingTests(FolderTestCase):
 
         links = upload.find_links(self.folder, {"Agua el recurso"})
 
-        self.assertEqual(links, {"Agua el recurso": "https://www.youtube.com/watch?v=sSNwTXZXEO8"})
+        self.assertEqual(links, {"Agua el recurso": f"{WATCH}sSNwTXZXEO8"})
 
     def test_an_older_folders_shortened_names_are_followed(self):
         self.make(["Serie. Corto"])
@@ -193,7 +251,7 @@ class LinkFindingTests(FolderTestCase):
 
         links = upload.find_links(self.folder, {"Serie. Corto"})
 
-        self.assertEqual(links, {"Serie. Corto": "https://www.youtube.com/watch?v=AbCdEfGhIjK"})
+        self.assertEqual(links, {"Serie. Corto": f"{WATCH}AbCdEfGhIjK"})
 
     def test_the_current_list_wins_over_an_older_one(self):
         self.make(["Uno"])
@@ -203,18 +261,15 @@ class LinkFindingTests(FolderTestCase):
 
         links = upload.find_links(self.folder, {"Uno"})
 
-        self.assertEqual(links["Uno"], "https://www.youtube.com/watch?v=vid000")
+        self.assertEqual(links["Uno"], f"{WATCH}vid000")
 
 
 class LanguageChoiceTests(FolderTestCase):
     def test_the_language_given_wins_over_what_the_folder_remembers(self):
         self.make(["Uno"], language="es-MX")
-        (self.folder / "Extras" / upload.RECORD_FILE).write_text('{"language": "fr"}')
 
         self.assertEqual(upload.folder_language(self.folder, "ko"), "ko")
-        self.assertEqual(upload.folder_language(self.folder, None), "fr")  # the upload record
-        (self.folder / "Extras" / upload.RECORD_FILE).unlink()
-        self.assertEqual(upload.folder_language(self.folder, None), "es")  # the download
+        self.assertEqual(upload.folder_language(self.folder, None), "es")
 
     def test_a_folder_that_knows_no_language_needs_one_given(self):
         self.make(["Uno"])
@@ -224,164 +279,198 @@ class LanguageChoiceTests(FolderTestCase):
             upload.folder_language(self.folder, None)
 
 
-class PlanTests(FolderTestCase):
-    def test_everything_is_planned_into_one_request_by_default(self):
-        self.make(["Uno", "Dos", "Tres"])
+class PlanTests(unittest.TestCase):
+    def plan(self, lessons, in_course=(), request_bytes=1000, limit=None):
+        return upload.make_plan(lessons, list(in_course), request_bytes, limit)
 
-        plan, record = self.plan()
+    def sent(self, plan):
+        return [x.title for request in plan.requests for _, x in request]
 
-        self.assertEqual(self.sent_titles(plan), ["Uno", "Dos", "Tres"])
-        self.assertEqual(len(plan.requests), 1)
-        self.assertEqual((plan.language, plan.course_id), ("es", None))
-        self.assertEqual(plan.course_title, "Mi Lista")
-        self.assertEqual((plan.already_sent, plan.left_for_later), (0, 0))
-        self.assertEqual(record, {})
+    def test_everything_new_is_planned_into_requests_in_order_with_positions(self):
+        plan = self.plan([lesson("Uno"), lesson("Dos"), lesson("Tres")])
 
-    def test_positions_count_from_one_across_the_whole_folder(self):
-        self.make(["Uno", "Dos", "Tres"])
+        self.assertEqual(self.sent(plan), ["Uno", "Dos", "Tres"])
+        self.assertEqual([p for p, _ in plan.requests[0]], [1, 2, 3])
+        self.assertEqual((plan.skipped, plan.left_for_later, plan.missing_link), ([], 0, []))
 
-        plan, _ = self.plan()
+    def test_lessons_the_course_has_by_title_are_skipped_but_keep_their_place_in_the_order(self):
+        in_course = [CourseLesson(1, "Uno", None), CourseLesson(2, "Dos", None)]
 
-        self.assertEqual([pos for pos, _ in plan.requests[0]], [1, 2, 3])
+        plan = self.plan([lesson("Uno"), lesson("Dos"), lesson("Tres")], in_course)
 
-    def test_a_limit_keeps_the_first_lessons_and_counts_the_rest(self):
-        self.make(["Uno", "Dos", "Tres", "Cuatro"])
-
-        plan, _ = self.plan(limit=3)
-
-        self.assertEqual(self.sent_titles(plan), ["Uno", "Dos", "Tres"])
-        self.assertEqual(plan.left_for_later, 1)
-
-    def test_lessons_the_record_says_were_sent_to_the_course_are_skipped(self):
-        self.make(["Uno", "Dos", "Tres"])
-        record = {"course": 9, "language": "es", "lessons": {"Uno": 9, "Dos": 9}}
-        (self.folder / "Extras" / upload.RECORD_FILE).write_text(json.dumps(record))
-
-        plan, _ = self.plan()
-
-        self.assertEqual(self.sent_titles(plan), ["Tres"])
-        self.assertEqual((plan.course_id, plan.already_sent), (9, 2))
-        self.assertEqual([pos for pos, _ in plan.requests[0]], [3])
-
-    def test_lessons_sent_to_another_course_are_sent_again(self):
-        self.make(["Uno"])
-        record = {"course": 9, "language": "es", "lessons": {"Uno": 9}}
-        (self.folder / "Extras" / upload.RECORD_FILE).write_text(json.dumps(record))
-
-        plan, _ = self.plan(course=10)
-
-        self.assertEqual(self.sent_titles(plan), ["Uno"])
-        self.assertEqual((plan.course_id, plan.already_sent), (10, 0))
-
-    def test_a_lesson_too_big_for_a_request_is_not_counted_as_sent(self):
-        self.make(["Uno", "Grande"])
-        (self.folder / "LingQ_Bulk_Import" / "Grande.mp3").write_bytes(b"x" * 500)
-
-        plan, _ = self.plan(request_bytes=200)
-
-        self.assertEqual(self.sent_titles(plan), ["Uno"])
-        self.assertEqual(plan.already_sent, 0)
-        self.assertTrue(any("Grande" in note and "left out" in note for note in plan.notes))
-
-    def test_a_title_names_a_new_course_only(self):
-        self.make(["Uno"])
-        (self.folder / "Extras" / upload.RECORD_FILE).write_text('{"course": 9, "language": "es"}')
-
-        with self.assertRaisesRegex(WorkflowError, "only names a new course"):
-            self.plan(title="Otro")
-
-        plan, _ = self.plan(title="Otro", course=9)
-        self.assertEqual(plan.course_id, 9)
-
-    def test_a_new_courses_title_is_kept_from_the_record_or_given(self):
-        self.make(["Uno"])
-        (self.folder / "Extras" / upload.RECORD_FILE).write_text(
-            '{"language": "es", "course_title": "Guardado"}'
+        self.assertEqual(self.sent(plan), ["Tres"])
+        self.assertEqual(plan.requests[0][0][0], 3)
+        self.assertEqual(
+            plan.skipped, [("Uno", "already in the course"), ("Dos", "already in the course")]
         )
 
-        self.assertEqual(self.plan()[0].course_title, "Guardado")
-        self.assertEqual(self.plan(title="Nuevo")[0].course_title, "Nuevo")
+    def test_a_skipped_lesson_without_its_video_is_listed_to_get_it(self):
+        in_course = [CourseLesson(1, "Uno", None), CourseLesson(2, "Dos", f"{WATCH}b")]
+        lessons = [lesson("Uno", link=f"{WATCH}a"), lesson("Dos", link=f"{WATCH}b")]
 
-    def test_a_folder_uploaded_in_another_language_is_refused(self):
-        self.make(["Uno"])
-        (self.folder / "Extras" / upload.RECORD_FILE).write_text('{"language": "ko"}')
+        plan = self.plan(lessons, in_course)
 
-        with self.assertRaisesRegex(WorkflowError, "uploaded as ko"):
-            self.plan(language="es")
+        self.assertEqual([x.lesson.title for x in plan.missing_link], ["Uno"])
+        self.assertEqual([c.id for c in plan.missing_link[0].targets], [1])
 
-    def test_the_plan_carries_the_lessons_links(self):
-        self.make(["Uno", "Dos"])
+    def test_a_lesson_with_no_link_of_ours_needs_none_added(self):
+        plan = self.plan([lesson("Uno")], [CourseLesson(1, "Uno", None)])
 
-        plan, _ = self.plan()
+        self.assertEqual(plan.missing_link, [])
 
-        self.assertEqual(plan.links["Dos"], "https://www.youtube.com/watch?v=vid001")
+    def test_a_lesson_whose_title_is_taken_by_a_different_video_goes_under_its_video_id(self):
+        in_course = [CourseLesson(1, "Uno", f"{WATCH}SOMEOTHER")]
+
+        plan = self.plan([lesson("Uno", link=f"{WATCH}abc123")], in_course)
+
+        self.assertEqual(self.sent(plan), ["Uno [abc123]"])
+        self.assertEqual(plan.skipped, [])
+
+    def test_a_title_taken_by_the_same_video_is_skipped(self):
+        in_course = [CourseLesson(1, "Uno", f"{WATCH}abc123&list=PLx")]
+
+        plan = self.plan([lesson("Uno", link=f"{WATCH}abc123")], in_course)
+
+        self.assertEqual(self.sent(plan), [])
+        self.assertEqual(plan.skipped[0][0], "Uno")
+
+    def test_a_limit_keeps_the_first_lessons_and_counts_the_rest(self):
+        plan = self.plan([lesson(n) for n in ("a", "b", "c", "d")], limit=3)
+
+        self.assertEqual(self.sent(plan), ["a", "b", "c"])
+        self.assertEqual(plan.left_for_later, 1)
+
+    def test_the_limit_counts_only_lessons_that_still_need_sending(self):
+        plan = self.plan(
+            [lesson("a"), lesson("b"), lesson("c")], [CourseLesson(1, "a", None)], limit=2
+        )
+
+        self.assertEqual(self.sent(plan), ["b", "c"])
+        self.assertEqual(plan.left_for_later, 0)
+
+    def test_a_lesson_too_big_for_a_request_is_skipped_with_the_reason(self):
+        plan = self.plan(
+            [lesson("Uno", 10), lesson("Grande", 5 * upload.MIB)], request_bytes=2 * upload.MIB
+        )
+
+        self.assertEqual(self.sent(plan), ["Uno"])
+        ((title, why),) = plan.skipped
+        self.assertEqual(title, "Grande")
+        self.assertIn("5 MB is more than one request may hold (2 MB)", why)
+
+    def test_lessons_are_grouped_by_the_request_size(self):
+        plan = self.plan([lesson(n, 40) for n in "abcde"], request_bytes=100)
+
+        self.assertEqual([len(r) for r in plan.requests], [2, 2, 1])
 
 
-class PendingLinksTests(FolderTestCase):
-    def pending(self, plan, record, course):
-        return upload.pending_links(plan, record, course)
+class TargetTests(unittest.TestCase):
+    def resolve(self, courses=(), details=None, **kwargs):
+        details = details or {}
 
-    def test_lessons_about_to_be_sent_need_their_links(self):
-        self.make(["Uno", "Dos"])
-        plan, record = self.plan()
+        def course_details(key, language, course_id):
+            if course_id not in details:
+                raise NotFoundError("no")
+            return details[course_id]
 
-        self.assertEqual(self.pending(plan, record, None), ["Dos", "Uno"])
+        with (
+            patch.object(lingq_api, "list_courses", return_value=list(courses)),
+            patch.object(lingq_api, "course_details", side_effect=course_details),
+        ):
+            return upload.resolve_target(
+                "key", "es", **{"course_id": None, "course_name": None} | kwargs
+            )
 
-    def test_lessons_already_linked_in_that_course_do_not(self):
-        self.make(["Uno", "Dos"])
-        record = {
-            "course": 9,
-            "language": "es",
-            "lessons": {"Uno": 9, "Dos": 9},
-            "linked": {"Uno": 9},
-        }
-        (self.folder / "Extras" / upload.RECORD_FILE).write_text(json.dumps(record))
-        plan, record = self.plan()
-
-        self.assertEqual(self.pending(plan, record, 9), ["Dos"])
-
-    def test_a_lesson_linked_in_another_course_needs_it_again(self):
-        self.make(["Uno"])
-        record = {"course": 9, "language": "es", "lessons": {"Uno": 9}, "linked": {"Uno": 9}}
-        (self.folder / "Extras" / upload.RECORD_FILE).write_text(json.dumps(record))
-        plan, record = self.plan(course=10)
-
-        self.assertEqual(self.pending(plan, record, 10), ["Uno"])
-
-    def test_lessons_without_a_link_are_not_pending(self):
-        self.make(["Uno"])
-        (self.folder / "episodes.txt").unlink()
-        plan, record = self.plan()
-
-        self.assertEqual(self.pending(plan, record, None), [])
-
-
-class LessonProblemTests(unittest.TestCase):
-    def sent(self, *titles):
-        return [(i, upload.Lesson(t, Path(), Path())) for i, t in enumerate(titles, 1)]
-
-    def test_replies_are_matched_by_order_when_they_list_every_lesson(self):
-        reply = {"lessons": [{"status": "success"}, {"status": "error", "error": "bad"}]}
-
-        self.assertEqual(upload.lesson_problems(reply, self.sent("A", "B")), [None, "bad"])
-
-    def test_an_error_without_a_reason_still_counts(self):
-        reply = {"lessons": [{"status": "error"}]}
-
-        self.assertEqual(upload.lesson_problems(reply, self.sent("A")), ["LingQ reported an error"])
-
-    def test_replies_are_matched_by_title_when_the_count_differs(self):
-        reply = {"lessons": [{"title": "B", "status": "success"}]}
+    def test_a_name_no_course_has_is_a_new_course(self):
+        target = self.resolve([(1, "Otro")], course_name="Mi Curso")
 
         self.assertEqual(
-            upload.lesson_problems(reply, self.sent("A", "B")),
-            ["not mentioned in LingQ's reply", None],
+            (target.course_id, target.title, target.lesson_count), (None, "Mi Curso", 0)
+        )
+
+    def test_a_name_one_course_has_is_that_course_with_its_lesson_count(self):
+        target = self.resolve(
+            [(1, "Otro"), (9, "mi  curso")], {9: ("mi  curso", 4)}, course_name="Mi Curso"
+        )
+
+        self.assertEqual((target.course_id, target.lesson_count), (9, 4))
+
+    def test_a_name_two_courses_have_is_an_error_naming_both(self):
+        with self.assertRaisesRegex(
+            WorkflowError, "More than one es course.*\n.*1  Mi Curso\n.*2  Mi Curso"
+        ):
+            self.resolve([(1, "Mi Curso"), (2, "Mi Curso")], course_name="Mi Curso")
+
+    def test_a_name_is_shortened_before_it_is_compared(self):
+        long_name = "Mi curso " + "largo " * 20
+        short = upload.course_title(long_name)
+
+        target = self.resolve([(5, short)], {5: (short, 1)}, course_name=long_name)
+
+        self.assertEqual(target.course_id, 5)
+
+    def test_a_course_number_must_exist(self):
+        target = self.resolve(details={7: ("Siete", 2)}, course_id=7)
+        self.assertEqual((target.course_id, target.title, target.lesson_count), (7, "Siete", 2))
+
+        with self.assertRaisesRegex(WorkflowError, "no es course numbered 8"):
+            self.resolve(details={7: ("Siete", 2)}, course_id=8)
+
+
+class ReplyProblemTests(unittest.TestCase):
+    def problems(self, reply, *titles):
+        sent = [(i, lesson(t)) for i, t in enumerate(titles, 1)]
+        return [o.problem for o in upload.reply_outcomes(reply, sent)]
+
+    def test_accepted_lessons_have_no_problem_and_refused_ones_say_why(self):
+        reply = {
+            "lessons": [
+                {"pos": 1, "status": "created"},
+                {"pos": 2, "status": "error", "error": "bad"},
+            ]
+        }
+
+        self.assertEqual(self.problems(reply, "A", "B"), [None, "bad"])
+
+    def test_an_error_without_a_reason_still_counts(self):
+        self.assertEqual(
+            self.problems({"lessons": [{"pos": 1, "status": "error"}]}, "A"),
+            ["LingQ reported an error"],
         )
 
     def test_a_reply_without_lessons_leaves_every_lesson_unconfirmed(self):
-        self.assertEqual(
-            upload.lesson_problems({}, self.sent("A")), ["not mentioned in LingQ's reply"]
+        self.assertEqual(self.problems({}, "A"), ["not mentioned in LingQ's reply"])
+
+
+class SummaryTests(unittest.TestCase):
+    def summary(self, result):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            upload.print_summary(result)
+        return out.getvalue()
+
+    def test_the_summary_lists_everything_not_uploaded_with_the_reason(self):
+        result = upload.Result(
+            uploaded=["Uno"],
+            skipped=[("Dos", "already in the course")],
+            failed=[("Tres", "bad subtitles")],
+            left_for_later=4,
         )
+
+        text = self.summary(result)
+
+        self.assertIn("Uploaded 1 lessons to LingQ.", text)
+        self.assertIn("4 more are left for the next run (limit).", text)
+        self.assertIn("Not uploaded or not finished (2):", text)
+        self.assertIn("  Dos: already in the course", text)
+        self.assertIn("  Tres: bad subtitles", text)
+
+    def test_a_clean_upload_has_no_list(self):
+        self.assertNotIn("Not uploaded", self.summary(upload.Result(uploaded=["Uno"])))
+
+    def test_only_failures_are_problems(self):
+        self.assertFalse(upload.Result(skipped=[("a", "already in the course")]).has_problems)
+        self.assertTrue(upload.Result(failed=[("a", "x")]).has_problems)
 
 
 if __name__ == "__main__":

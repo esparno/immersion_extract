@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import youtube
+from . import autoupload, youtube
 from .episode import process_episode
 from .errors import ProRequiredError, WorkflowError
 from .files import (
@@ -160,6 +160,7 @@ class Tally:
     pairs: int = 0
     failures: list[dict[str, Any]] = field(default_factory=list)
     used_auto: list[str] = field(default_factory=list)
+    touched: set[str] = field(default_factory=set)  # IDs of the episodes this run processed
 
     def record(self, episode: dict[str, str], result: dict[str, Any]) -> None:
         """Count one finished episode."""
@@ -304,6 +305,7 @@ def process_collection(
     options: Options,
     report_extra: dict[str, Any],
     known_info: dict[str, dict[str, Any]] | None = None,
+    source: str = "",
 ) -> int:
     """Process a group of videos into one folder (a playlist, or a batch of URLs).
 
@@ -311,8 +313,13 @@ def process_collection(
     of all the episodes not yet renamed are worked out together, so that a series' shared
     name is shortened and each episode keeps what tells it apart; the files are renamed.
 
+    With uploading on, the course is found before anything is downloaded, and the episodes
+    this run processed are uploaded at the end (--upload-all also uploads the earlier ones
+    first). `source` says what is being imported, for the first line.
+
     Returns the exit status: 0 if all episodes completed, otherwise 1.
     """
+    target = autoupload.begin(options, source or title, default_name=title)
     extras = folder / EXTRAS_FOLDER
     state_file = extras / "folder.json"
     saved_state = read_saved_json(state_file)
@@ -331,6 +338,11 @@ def process_collection(
     pending = load_pending(pending_file)
     write_episode_list(folder, episodes)
     print(f"{title} | {len(episodes)} videos | {folder}", flush=True)
+    upload_status = 0
+    if target and options.upload.upload_all:  # episodes from earlier runs go first
+        if options.layout == "bulk":
+            finalize_names(folder, options.layout, names, names_file, pending, pending_file)
+        upload_status |= autoupload.upload_collection(options, target, folder, names, None)
     tally = Tally()
     # The list written for you stays in playlist order; only the processing order changes.
     ordered = episodes[::-1] if options.reverse else episodes
@@ -348,13 +360,17 @@ def process_collection(
             episode, folder, names, names_file, known_info or {}, pending, pending_file, options
         )
         tally.record(episode, result)
+        if episode.get("id"):
+            tally.touched.add(episode["id"])
         # Keep the title and link list up to date even if a later episode fails.
         write_episode_list(folder, episodes)
     write_episode_list(folder, episodes)
     if options.layout == "bulk":
         finalize_names(folder, options.layout, names, names_file, pending, pending_file)
     _finish(folder, title, len(episodes), options, report_extra, tally)
-    return 1 if tally.failures else 0
+    if target:
+        upload_status |= autoupload.upload_collection(options, target, folder, names, tally.touched)
+    return 1 if tally.failures or upload_status else 0
 
 
 def process_video(url: str, base_dir: Path, options: Options) -> dict[str, Any]:
@@ -374,9 +390,10 @@ def process_video(url: str, base_dir: Path, options: Options) -> dict[str, Any]:
     folder.mkdir(parents=True, exist_ok=True)
     video_url = str(info.get("webpage_url") or url)
     save_text_atomic(folder / "info.txt", f"Title: {title}\nURL: {video_url}\n")
-    return process_episode(
+    result = process_episode(
         video_url, info, stem, folder, folder / EXTRAS_FOLDER, options, pairs_only=False
     )
+    return result | {"folder": str(folder)}
 
 
 def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int:
@@ -391,7 +408,7 @@ def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int
     folder = existing[0] if existing else base_dir / f"{slug(title)}__{playlist_id}{suffix}"
     check_layout(folder, OLD_PLAYLIST_MARKERS)
     extra = {"playlist_id": playlist_id, "playlist_url": playlist_url}
-    return process_collection(folder, title, episodes, options, extra)
+    return process_collection(folder, title, episodes, options, extra, source=playlist_url)
 
 
 def process_url_batch(
@@ -420,15 +437,36 @@ def process_url_batch(
             episode["id"] = video_id
         episodes.append(episode)
     return process_collection(
-        base_dir / f"{name}{folder_suffix(options)}", name, episodes, options, {}, known_info
+        base_dir / f"{name}{folder_suffix(options)}",
+        name,
+        episodes,
+        options,
+        {},
+        known_info,
+        source=f"{len(urls)} URLs",
     )
+
+
+def video_folders(url: str, base_dir: Path, suffix: str) -> list[Path]:
+    """The folders an earlier run made for this video (a URL-list run's folder for each video)."""
+    video_id = youtube.video_id_from_url(url)
+    return sorted(base_dir.glob(f"*__{slug(video_id)}{suffix}")) if video_id else []
 
 
 def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     """Process each video into its own folder, continuing past failures.
 
+    With uploading on, the course is found before anything is downloaded, and the videos
+    this run finished are uploaded at the end (--upload-all uploads the earlier ones first).
+
     Returns the exit status.
     """
+    target = autoupload.begin(options, f"{len(urls)} URLs", default_name=None)
+    upload_status = 0
+    if target and options.upload.upload_all:
+        earlier = [f for url in urls for f in video_folders(url, base_dir, folder_suffix(options))]
+        upload_status |= autoupload.upload_videos(options, target, earlier)
+    finished: dict[int, Path] = {}  # a finished video's place in the list: its folder
     tally = Tally()
     failures = []
     ordered = urls[::-1] if options.reverse else urls
@@ -450,6 +488,7 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
             if result["status"] != "complete":
                 raise WorkflowError("; ".join(result["errors"]))
             tally.successes += 1
+            finished[urls.index(url)] = Path(result["folder"])
         except ProRequiredError:
             raise
         except Exception as exc:
@@ -461,4 +500,8 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
         print(f"  {url}: {reason}", file=sys.stderr)
     if tally.successes:
         print("Each video folder has a matching MP3 and SRT to import into LingQ.")
-    return 1 if failures else 0
+    if target:
+        upload_status |= autoupload.upload_videos(
+            options, target, [finished[i] for i in sorted(finished)]
+        )
+    return 1 if failures or upload_status else 0
