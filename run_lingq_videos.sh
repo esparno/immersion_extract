@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run: ./run_lingq_videos.sh [--language es] [other options]
 # Playlist: ./run_lingq_videos.sh --playlist "https://www.youtube.com/playlist?list=..."
-# Defaults to youtube_urls.txt in this folder; an optional file path overrides it.
+# Defaults to episode_urls.txt in this folder; an optional file path overrides it.
 set -e
 
 # Find this folder even when the script is run through a symbolic link.

@@ -26,8 +26,9 @@ def build_upload_parser() -> argparse.ArgumentParser:
         prog=prog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Upload the MP3/SRT pairs of a finished playlist or batch folder to LingQ "
-        "as the lessons of a course,\neach with its YouTube video. Lessons already in the course "
-        "are skipped, so it is safe to run again.\n\nThe API key comes from the LINGQ_API_KEY "
+        "as the lessons of a course,\neach with its YouTube video or source link. "
+        "Lessons already in the course are skipped, so it is safe to run again.\n\n"
+        "The API key comes from the LINGQ_API_KEY "
         f"environment variable, or api_key under [lingq] in {CONFIG_FILENAME}.",
         epilog=f"""examples:
   # see what would be sent, without sending anything
@@ -116,9 +117,10 @@ def _print_requests(plan: upload.UploadPlan) -> None:
         print(f"  Request {number}: {len(request)} lessons, {total:.0f} MB")
         for lesson in request:
             print(f"    {lesson.title}  ({lesson.size / MIB:.1f} MB)")
-    missing = [lesson for request in plan.requests for lesson in request if not lesson.link]
+    lessons = [lesson for request in plan.requests for lesson in request]
+    missing = [lesson for lesson in lessons if not (lesson.link or lesson.source_url)]
     if missing:
-        print(f"  No YouTube link found for {len(missing)} of these lessons")
+        print(f"  No source link found for {len(missing)} of these lessons")
 
 
 def upload_command(argv: list[str]) -> int:

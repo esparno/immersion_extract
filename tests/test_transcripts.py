@@ -33,6 +33,36 @@ class CaptionSelectionTests(unittest.TestCase):
         self.assertEqual(youtube.select_subtitle(info, profile_for("ko"), "auto"), "ko")
 
 
+class WebVttTests(unittest.TestCase):
+    VTT = (
+        "\ufeffWEBVTT - a show\n\nNOTE written by hand\n\nSTYLE\n::cue { color: red }\n\n"
+        "intro\n00:01.500 --> 00:03.000 align:start position:0%\n<v Ana>Hola a todos</v>\n\n"
+        "01:00:00.250 --> 01:00:02.000\nSegunda línea\nque sigue\n"
+    )
+
+    def test_vtt_becomes_srt_with_hours_notes_and_settings_removed(self):
+        srt = subtitles.vtt_to_srt(self.VTT)
+
+        self.assertEqual(
+            srt,
+            "1\n00:00:01,500 --> 00:00:03,000\n<v Ana>Hola a todos</v>\n\n"
+            "2\n01:00:00,250 --> 01:00:02,000\nSegunda línea\nque sigue\n",
+        )
+
+    def test_the_converted_text_reads_as_cues_without_markup(self):
+        cues = subtitles.parse_srt(subtitles.vtt_to_srt(self.VTT))
+
+        self.assertEqual(
+            [(c["start"], c["end"], c["text"]) for c in cues],
+            [(1500, 3000, "Hola a todos"), (3600250, 3602000, "Segunda línea que sigue")],
+        )
+
+    def test_a_cue_with_no_timing_or_an_unreadable_time_is_refused(self):
+        for bad in ("WEBVTT\n\njust words\n", "WEBVTT\n\n00:01 --> soon\nhi\n"):
+            with self.subTest(bad), self.assertRaises(errors.WorkflowError):
+                subtitles.vtt_to_srt(bad)
+
+
 class TextCleanupTests(unittest.TestCase):
     def test_prepare_text_removes_only_markup_labels_and_stage_directions(self):
         cases = {

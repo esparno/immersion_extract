@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .errors import WorkflowError
 from .files import REPORT_FILE, episode_dirs, read_saved_json, write_json
-from .names import MAX_NAME_BYTES, byte_size, plan_names, shorten_title
+from .names import plan_names, tagged_name
 
 PENDING_FILE = "pending_names.json"
 MEDIA_SUFFIXES = (".mp3", ".srt")
@@ -45,17 +45,19 @@ def _choose(
 ) -> None:
     """Choose a final name for every pending episode that has none yet, from its saved title."""
     titles = {}
+    tags: dict[str, str | None] = {}
     for video_id, chosen in pending.items():
         if chosen is None and video_id in names:
-            report = episode_dirs(folder, layout, names[video_id])[1] / REPORT_FILE
-            if title := read_saved_json(report).get("title"):
+            report = read_saved_json(episode_dirs(folder, layout, names[video_id])[1] / REPORT_FILE)
+            if title := report.get("title"):
                 titles[video_id] = str(title)
+                tags[video_id] = report.get("name_tag")
     taken = {name.casefold() for name in names.values()}
     taken |= {name.casefold() for name in pending.values() if name}
     for video_id, name in plan_names(titles).items():
-        if name.casefold() in taken - {names[video_id].casefold()}:
-            suffix = f" [{video_id}]"
-            name = shorten_title(titles[video_id], MAX_NAME_BYTES - byte_size(suffix)) + suffix
+        others = taken - {names[video_id].casefold()}  # every name but the episode's own
+        if name.casefold() in others:
+            name = tagged_name(titles[video_id], [tags.get(video_id), video_id], others)
         taken.add(name.casefold())
         pending[video_id] = name
 

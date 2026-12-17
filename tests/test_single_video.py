@@ -88,11 +88,37 @@ class SingleVideoTests(SingleVideoTestCase):
         self.assertEqual(info.read_text(encoding="utf-8"), expected)
 
     def test_default_url_file_is_read_from_beside_the_script(self):
-        (self.script_dir / "youtube_urls.txt").write_text("https://youtube.com/watch?v=both\n")
+        (self.script_dir / "episode_urls.txt").write_text("https://youtube.com/watch?v=both\n")
 
-        self.run_script()
+        result = self.run_script()
 
         self.assertTrue((self.video_folder("both") / f"{STEM}.srt").is_file())
+        self.assertNotIn("Note: reading", result.stdout)
+
+    def test_the_old_default_file_name_still_works_with_a_note_about_the_new_one(self):
+        (self.script_dir / "youtube_urls.txt").write_text("https://youtube.com/watch?v=both\n")
+
+        result = self.run_script()
+
+        self.assertTrue((self.video_folder("both") / f"{STEM}.srt").is_file())
+        self.assertIn(
+            "Note: reading youtube_urls.txt, which is now called episode_urls.txt", result.stdout
+        )
+
+    def test_the_new_file_name_wins_when_both_exist(self):
+        (self.script_dir / "youtube_urls.txt").write_text("https://youtube.com/watch?v=auto\n")
+        (self.script_dir / "episode_urls.txt").write_text("https://youtube.com/watch?v=both\n")
+
+        result = self.run_script()
+
+        self.assertTrue((self.video_folder("both") / f"{STEM}.srt").is_file())
+        self.assertFalse((self.out / f"{STEM}__auto").exists())
+        self.assertNotIn("Note: reading", result.stdout)
+
+    def test_without_any_default_file_the_error_names_the_new_one(self):
+        result = self.run_script(expect=2)
+
+        self.assertIn("episode_urls.txt", result.stderr)
 
     def test_browser_cookie_options(self):
         urls = self.write_urls("both")
@@ -354,7 +380,7 @@ class BulkBatchProblemTests(SingleVideoTestCase):
 
     def test_links_without_a_recognizable_id_are_never_skipped_by_a_limit(self):
         urls = self.root / "urls.txt"
-        urls.write_text("https://example.com/watch/a-video\n")
+        urls.write_text("https://www.youtube.com/watch/a-video\n")
 
         self.run_script(urls, "--limit", "1")
         self.run_script(urls, "--limit", "1")
@@ -621,6 +647,25 @@ class LanguageRunTests(SingleVideoTestCase):
     def with_info(self, **details):
         self.env["FAKE_INFO"] = json.dumps(details)
 
+    def test_a_video_in_another_language_is_left_out_and_is_not_a_failure(self):
+        self.with_info(language="en")
+
+        result = self.run_script(self.write_urls("both"))  # the exit status is 0
+
+        self.assertIn('SKIPPED: it seems to be in en, not "ko"', result.stdout)
+        self.assertIn("1 left out", result.stdout)
+        self.assertEqual(self.calls("yt-dlp", "--extract-audio"), [])  # no audio was fetched
+        self.assertEqual(self.report("both")["status"], "skipped")
+
+    def test_any_language_processes_the_video_with_a_note(self):
+        self.with_info(language="en")
+
+        result = self.run_script(self.write_urls("both"), "--any-language")
+
+        self.assertIn("seems to be in en", result.stdout)
+        self.assertNotIn("SKIPPED", result.stdout)
+        self.assertEqual(self.report("both")["status"], "complete")
+
     def test_a_missing_language_is_an_error_that_says_how_to_set_it(self):
         (self.script_dir / "config.ini").write_text("[limits]\nurls = 0\n", encoding="utf-8")
 
@@ -673,11 +718,14 @@ class LanguageRunTests(SingleVideoTestCase):
         call = self.calls("mw")[0]
         self.assertEqual(call[call.index("--language") + 1], "por")
 
-    def test_a_mismatched_language_prints_a_warning_but_still_runs(self):
+    def test_a_mismatched_language_is_left_out_and_with_any_language_runs_with_a_warning(self):
         self.with_info(language="ko")
 
-        result = self.run_script(self.write_urls("both"), "--language", "es")
+        left = self.run_script(self.write_urls("both"), "--language", "es")
+        self.assertIn('seems to be in ko, not "es"', left.stdout)
+        self.assertEqual(self.report("both")["status"], "skipped")
 
+        result = self.run_script(self.write_urls("both"), "--language", "es", "--any-language")
         self.assertIn('seems to be in ko, not "es"', result.stdout)
         self.assertEqual(self.report("both")["status"], "complete")
 

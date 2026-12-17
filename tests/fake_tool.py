@@ -63,6 +63,19 @@ def value_after(args, flag):
     return args[args.index(flag) + 1]
 
 
+def apple_episode(url):
+    """yt-dlp's JSON for an Apple Podcasts episode link; a test says where its audio is."""
+    return {
+        "id": int(url.split("i=")[1].split("&")[0]),
+        "title": os.environ.get("FAKE_APPLE_TITLE", "Episodio de Apple"),
+        "ext": "mp3",
+        "duration": 5,
+        "series": "Mi Podcast",
+        "url": os.environ["FAKE_APPLE_AUDIO"],
+        "webpage_url": url,
+    }
+
+
 def video_metadata(url):
     """Build yt-dlp's JSON for a fake video, based on the ID in its URL."""
     kind = next((k for k in VIDEO_KINDS if f"v={k}" in url), "missing")
@@ -123,7 +136,9 @@ def yt_dlp(args):
         sys.exit(1)
     if os.environ.get("FAKE_HANG") and "-J" in args:
         time.sleep(30)
-    if "-J" in args:
+    if "-J" in args and "podcasts.apple.com" in args[-1]:
+        print(json.dumps(apple_episode(args[-1])))
+    elif "-J" in args:
         is_playlist = "--flat-playlist" in args and "list=" in args[-1]
         print(json.dumps(PLAYLIST if is_playlist else video_metadata(args[-1])))
     elif "--skip-download" in args:

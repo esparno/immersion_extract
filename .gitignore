@@ -23,6 +23,8 @@ htmlcov/
 *.swp
 
 # Personal inputs and authentication material
+/episode_urls.txt
+/episode_urls.local.txt
 /youtube_urls.txt
 /youtube_urls.local.txt
 /config.ini

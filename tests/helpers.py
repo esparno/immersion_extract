@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 # Tests that talk to the local stand-in (fake_lingq.py) replace both for themselves.
 os.environ.pop("LINGQ_API_KEY", None)
 os.environ["LINGQ_API_BASE"] = "http://127.0.0.1:9"
+os.environ["APPLE_PODCASTS_API"] = "http://127.0.0.1:9"  # nor the real Apple
 
 
 # The language settings every test run starts from: the cleanup lists that config.example.ini

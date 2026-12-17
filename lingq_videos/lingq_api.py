@@ -232,6 +232,12 @@ def set_video_link(key: str, language: str, lesson_id: int, link: str) -> None:
     _update_until_kept(key, path, body, "videoUrl", link, "video link")
 
 
+def set_source_link(key: str, language: str, lesson_id: int, link: str) -> None:
+    """Say which web page a lesson came from (no video; for a podcast episode)."""
+    path = f"/api/v3/{parse.quote(language)}/lessons/{lesson_id}/"
+    _update_until_kept(key, path, {"originalUrl": link}, "originalUrl", link, "source link")
+
+
 def set_lesson_title(key: str, language: str, lesson_id: int, title: str) -> None:
     """Change a lesson's title."""
     path = f"/api/v3/{parse.quote(language)}/lessons/{lesson_id}/"

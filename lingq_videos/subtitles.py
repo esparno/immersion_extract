@@ -81,6 +81,34 @@ def prepare_text(raw_text: str, cleanup: Cleanup = NO_CLEANUP) -> str:
     return " ".join(lines)
 
 
+VTT_TIME_RE = re.compile(r"(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})")
+
+
+def vtt_to_srt(source: str) -> str:
+    """Turn WebVTT text into SRT text: no header or notes, hours in every time, numbered cues."""
+    source = source.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    blocks = []
+    for block in re.split(r"\n\s*\n", source.strip()):
+        lines = [line for line in block.split("\n") if line.strip()]
+        if not lines or lines[0].startswith(("WEBVTT", "NOTE", "STYLE", "REGION")):
+            continue
+        timing = next((i for i, line in enumerate(lines[:2]) if "-->" in line), -1)
+        if timing < 0:
+            raise WorkflowError(f"Unexpected subtitle cue; timing line missing: {block[:100]!r}")
+        start, _, rest = lines[timing].partition("-->")
+        times = []
+        for part in (start, rest.strip().split(maxsplit=1)[0] if rest.strip() else ""):
+            found = VTT_TIME_RE.fullmatch(part.strip())
+            if not found:
+                raise WorkflowError(f"Unreadable subtitle time: {lines[timing][:100]!r}")
+            hours, minutes, seconds, millis = found.groups()
+            times.append(f"{int(hours or 0):02}:{minutes}:{seconds},{millis}")
+        blocks.append(
+            f"{len(blocks) + 1}\n{times[0]} --> {times[1]}\n" + "\n".join(lines[timing + 1 :])
+        )
+    return "\n\n".join(blocks) + "\n"
+
+
 def parse_srt(source: str, *, repair: bool = False, cleanup: Cleanup = NO_CLEANUP) -> list[Cue]:
     """Read SRT text into cues, optionally repairing speech recognition timing glitches."""
     cues = []

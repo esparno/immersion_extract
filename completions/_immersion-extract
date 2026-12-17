@@ -31,8 +31,12 @@ _immersion-extract() {
     '(--reverse)--no-reverse[turn off a config.ini setting that reverses the order]' \
     '--retry[with --limit, do not skip videos that failed or only partly worked]' \
     '--rebuild[process finished videos again, using what is saved]' \
+    '--episode-list=[where an Apple Podcasts show'\''s episode list comes from]:list:(auto apple rss)' \
     '--model=[override the MacWhisper model ID for this run]:model ID: ' \
     '--macwhisper=[when to transcribe]:mode:(always no_manual missing_any never)' \
+    '--allow-short-audio[keep audio that is much shorter than its feed says]' \
+    '--any-language[process episodes that seem to be in another language]' \
+    '--priority=[which transcript becomes the SRT]:sources, such as manual,macwhisper: ' \
     '(-b --browser --cookies-from-browser --no-browser-cookies)'{-b+,--browser=,--cookies-from-browser=}'[use cookies from this browser]:browser:(chrome firefox safari brave edge)' \
     '(-b --browser --cookies-from-browser --no-browser-cookies)--no-browser-cookies[do not pass browser cookies]' \
     '--force[re-run MacWhisper even if a saved transcript exists]' \

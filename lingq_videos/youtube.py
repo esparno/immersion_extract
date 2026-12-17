@@ -8,13 +8,18 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from . import tools
 from .errors import WorkflowError
-from .files import clean_title, is_valid_file
+from .files import clean_title, is_valid_file, save_text_atomic
 from .languages import LanguageProfile, base_language
+from .subtitles import parse_srt
+
+if TYPE_CHECKING:
+    from .episode import Transcripts
+    from .settings import Options
 
 
 # The two kinds of YouTube captions.
@@ -139,15 +144,20 @@ def spoken_languages(info: dict[str, Any]) -> set[str]:
     return found or {base_language(str(f["language"])) for f in audio if f.get("language")}
 
 
-def language_warning(info: dict[str, Any], profile: LanguageProfile) -> str | None:
-    """A message for when the video's audio seems to be in a different language."""
+def language_mismatch(info: dict[str, Any], profile: LanguageProfile) -> str | None:
+    """What to say when the video's audio seems to be in another language, else None."""
     spoken = spoken_languages(info)
     if not spoken or profile.base in spoken:
         return None
-    return (
-        f'Note: this video seems to be in {", ".join(sorted(spoken))}, not "{profile.code}". '
-        "The transcript may not be in the language you asked for."
-    )
+    return f'seems to be in {", ".join(sorted(spoken))}, not "{profile.code}"'
+
+
+def language_warning(info: dict[str, Any], profile: LanguageProfile) -> str | None:
+    """A note for when the video is processed although its audio seems to be in another language."""
+    mismatch = language_mismatch(info, profile)
+    if not mismatch:
+        return None
+    return f"Note: this video {mismatch}. The transcript may not be in the language you asked for."
 
 
 def download_mp3(url: str, folder: Path, cookies: list[str], filename: str) -> Path:
@@ -239,6 +249,49 @@ def download_youtube_subtitles(
             )
         shutil.copyfile(matches[0], final)
     return final
+
+
+def _fetch_track(
+    url: str, kind: str, code: str, saved: Path, extras_dir: Path, options: Options
+) -> None:
+    """Download one caption track to `saved`, replacing a file saved from a different track."""
+    track_file = saved.with_suffix(".track")
+    if is_valid_file(saved) and (
+        not track_file.is_file() or track_file.read_text(encoding="utf-8") != code
+    ):
+        saved.unlink()  # saved from a different variant, or before variants were recorded
+    download_youtube_subtitles(url, code, extras_dir, options.cookies, kind, saved.name)
+    save_text_atomic(track_file, code)
+
+
+def collect_captions(
+    found: Transcripts, url: str, info: dict[str, Any], extras_dir: Path, options: Options
+) -> None:
+    """Download and check the manual and automatic YouTube captions, adding what is found."""
+    for kind in CAPTION_KINDS:
+        code, extra = plan_captions(info, options.profile, kind)
+        saved = extras_dir / f"{kind}.srt"
+        if code is None and not is_valid_file(saved):
+            found.sources[kind] = {"status": "not_available"}
+            continue
+        try:
+            if code is not None:
+                _fetch_track(url, kind, code, saved, extras_dir, options)
+                print(f"    Captions [{kind}]: {code}", flush=True)
+            cues = parse_srt(saved.read_text(encoding="utf-8-sig"), cleanup=options.profile.cleanup)
+            found.add(kind, cues)
+        except Exception as exc:
+            found.fail(kind, exc)
+            continue
+        if extra:  # kept for reference; not checked or used for the import
+            try:
+                other = extras_dir / f"{kind}.{extra}.srt"
+                download_youtube_subtitles(
+                    url, extra, extras_dir, options.cookies, kind, other.name
+                )
+                print(f"    Also saved [{kind}]: {extra}", flush=True)
+            except Exception as exc:
+                print(f"    Could not save the {extra} captions: {exc}", file=sys.stderr)
 
 
 def get_playlist_info(url: str, cookies: list[str]) -> tuple[dict[str, Any], list[dict[str, str]]]:

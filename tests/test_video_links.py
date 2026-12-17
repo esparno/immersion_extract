@@ -104,7 +104,7 @@ class VideoLinkTests(UploadTestCase):
 
         result = self.upload(self.folder, "--dry-run")
 
-        self.assertIn("No YouTube link found for 2 of these lessons", result.stdout)
+        self.assertIn("No source link found for 2 of these lessons", result.stdout)
 
     def test_the_link_is_the_plain_watch_address_of_the_video(self):
         self.make_folder(["Uno"])

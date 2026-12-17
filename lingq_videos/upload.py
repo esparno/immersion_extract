@@ -14,16 +14,21 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from . import lingq_api
+from . import lingq_api, sources
 from . import names as naming
 from . import youtube
 from .errors import WorkflowError
-from .files import BULK_FOLDER, EXTRAS_FOLDER, read_saved_json, safe_name
+from .files import (
+    BULK_FOLDER,
+    EXTRAS_FOLDER,
+    MAX_AUDIO_BYTES,
+    MIB,
+    read_saved_json,
+    safe_name,
+)
 from .lingq_api import CourseLesson, NotFoundError, RequestTooLargeError
 from .renaming import PENDING_FILE, load_pending
 
-MIB = 1024 * 1024
-MAX_AUDIO_BYTES = 200 * MIB  # LingQ's import page refuses audio files larger than this
 # LingQ refuses requests of about 200 MiB (202 MB went through in tests, 228 MB did not),
 # so requests are kept a little under that.
 DEFAULT_REQUEST_MB = 195
@@ -44,6 +49,7 @@ class Lesson:
     audio: Path
     subtitles: Path
     link: str | None = None  # the YouTube video it came from
+    source_url: str | None = None  # the web page it came from, for a lesson with no video
 
     @property
     def size(self) -> int:
@@ -195,23 +201,46 @@ def resolve_target(
     return Target(language, matches[0][0], title, count)
 
 
-def _video_ids_in_order(folder: Path) -> list[str]:
-    """The video IDs in playlist order, read from episodes.txt."""
+def _episodes_in_order(folder: Path) -> list[tuple[str, str]]:
+    """Each episode's (ID, link) in the order episodes.txt lists them.
+
+    The ID is the line the run wrote for an episode whose link doesn't contain it, or else
+    the one in the link.
+    """
     path = folder / "episodes.txt"
     if not path.is_file():
         return []
-    found = re.findall(
-        r"^URL:\s*\S*?(?:[?&]v=|youtu\.be/|/shorts/)([\w-]+)",
-        path.read_text(encoding="utf-8"),
-        flags=re.MULTILINE,
-    )
-    return list(dict.fromkeys(found))
+    found: dict[str, str] = {}
+    for block in path.read_text(encoding="utf-8").split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
+        url = fields.get("URL", "")
+        if episode_id := fields.get("ID") or sources.episode_id(url):
+            found.setdefault(episode_id, url)
+    return list(found.items())
 
 
 def watch_url(url: str) -> str | None:
     """A YouTube link in the plain form LingQ shows, or None if it has no video ID."""
     video_id = youtube.video_id_from_url(url)
     return youtube.watch_link(video_id) if video_id else None
+
+
+def web_link(url: str | None) -> str | None:
+    """The address to show as a non-YouTube lesson's source: any web link that isn't a video."""
+    url = (url or "").strip()
+    if url.startswith(("http://", "https://")) and not youtube.video_id_from_url(url):
+        return url
+    return None
+
+
+def find_source_links(folder: Path, titles: set[str]) -> dict[str, str]:
+    """The page each podcast lesson came from, from the folder's episode list."""
+    links: dict[str, str] = {}
+    names = read_saved_json(folder / EXTRAS_FOLDER / "filenames.json")
+    for episode_id, url in _episodes_in_order(folder):
+        if names.get(episode_id) in titles and (link := web_link(url)):
+            links[names[episode_id]] = link
+    return links
 
 
 def find_links(folder: Path, titles: set[str]) -> dict[str, str]:
@@ -224,9 +253,10 @@ def find_links(folder: Path, titles: set[str]) -> dict[str, str]:
     """
     links: dict[str, str] = {}
     names = read_saved_json(folder / EXTRAS_FOLDER / "filenames.json")
-    for video_id in _video_ids_in_order(folder):
-        if names.get(video_id) in titles:
-            links[names[video_id]] = youtube.watch_link(video_id)
+    for episode_id, url in _episodes_in_order(folder):
+        # Only a YouTube video has a video link; a podcast's page link comes from find_source_links.
+        if names.get(episode_id) in titles and youtube.video_id_from_url(url) == episode_id:
+            links[names[episode_id]] = youtube.watch_link(episode_id)
     older_list = folder / "playlist_episodes.txt"
     if older_list.is_file():
         renamed = read_saved_json(folder / "rename_map.json").get("original_to_new", {})
@@ -274,9 +304,11 @@ def find_lessons(folder: Path) -> tuple[list[Lesson], list[str]]:
     notes += [f"{stem}: no audio, left out" for stem in subtitles if stem not in audio]
     # Playlist order, from episodes.txt; files it doesn't list come last, alphabetically.
     names = read_saved_json(folder / EXTRAS_FOLDER / "filenames.json")
-    rank = {names.get(video_id): i for i, video_id in enumerate(_video_ids_in_order(folder))}
+    order = [episode_id for episode_id, _ in _episodes_in_order(folder)]
+    rank = {names.get(episode_id): i for i, episode_id in enumerate(order)}
     stems = sorted((s for s in audio if s in subtitles), key=lambda s: (rank.get(s, len(rank)), s))
     links = find_links(folder, set(stems))
+    pages = find_source_links(folder, set(stems))
     lessons = []
     for stem in stems:
         if audio[stem].stat().st_size > MAX_AUDIO_BYTES:
@@ -284,7 +316,9 @@ def find_lessons(folder: Path) -> tuple[list[Lesson], list[str]]:
         elif naming.byte_size(stem) > naming.MAX_NAME_BYTES:
             notes.append(f"{stem}: name is over {naming.MAX_NAME_BYTES} bytes, left out")
         else:
-            lessons.append(Lesson(stem, audio[stem], subtitles[stem], links.get(stem)))
+            lessons.append(
+                Lesson(stem, audio[stem], subtitles[stem], links.get(stem), pages.get(stem))
+            )
     return lessons, notes
 
 
@@ -609,6 +643,36 @@ def _add_videos(key: str, target: Target, jobs: list[VideoJob], result: Result) 
     print(f"Added videos to {added}{of} lessons.", flush=True)
 
 
+def _add_source_links(key: str, target: Target, jobs: list[VideoJob], result: Result) -> None:
+    """Put the page each podcast lesson came from on its course lessons.
+
+    Stops at the first refusal from LingQ, since the rest would meet the same one.
+    """
+    wanted = [job for job in jobs if job.lesson.source_url and not job.lesson.link]
+    if not wanted:
+        return
+    print(f"Adding source links to {len(wanted)} lessons", flush=True)
+    added = 0
+    for number, job in enumerate(wanted):
+        try:
+            if job.problem or not job.ids:
+                raise WorkflowError(job.problem or "not found in the course")
+            for lesson_id in job.ids:
+                lingq_api.set_source_link(
+                    key, target.language, lesson_id, job.lesson.source_url or ""
+                )
+            added += 1
+        except WorkflowError as exc:
+            print(f"  LINK NOT ADDED: {job.lesson.title}: {exc}", flush=True)
+            result.failed.append((job.lesson.title, f"link not added: {exc}"))
+            if not job.problem and job.ids:  # LingQ itself said no
+                for later in wanted[number + 1 :]:
+                    result.failed.append((later.lesson.title, "link not added: not tried"))
+                break
+    of = f" of {len(wanted)}" if added < len(wanted) else ""
+    print(f"Added source links to {added}{of} lessons.", flush=True)
+
+
 def _after_import(
     key: str,
     target: Target,
@@ -640,6 +704,7 @@ def _after_import(
         jobs.append(_new_lesson_job(lesson, outcome, in_course, parts, unreadable))
     jobs += [VideoJob(m.lesson, [c.id for c in m.targets], m.problem) for m in missing]
     _add_videos(key, target, jobs, result)
+    _add_source_links(key, target, jobs, result)
     _settle_library_titles(key, target, renamed, result)
 
 

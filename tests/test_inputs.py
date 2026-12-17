@@ -307,6 +307,28 @@ class SavedStateTests(TempDirTestCase):
         self.assertFalse(runs.already_processed({"status": "processing", "language": "ko"}, "ko"))
         self.assertFalse(runs.already_processed({}, "ko"))
 
+    def test_a_left_out_episode_counts_as_processed_unless_it_is_to_be_looked_at_again(self):
+        left_out = {"status": "skipped", "language": "ko"}
+
+        self.assertTrue(runs.already_processed(left_out, "ko"))
+        self.assertTrue(runs.already_processed(left_out, "ko", retry=False, only_complete=True))
+        self.assertFalse(runs.already_processed(left_out, "ko", recheck_left_out=True))
+        self.assertFalse(runs.already_processed(left_out, "es"))  # another language: not done
+
+    def test_options_say_when_left_out_episodes_are_looked_at_again(self):
+        for more, expected in (
+            ({}, False),
+            ({"retry": True}, True),
+            ({"any_language": True}, True),
+            ({"allow_short_audio": True}, True),
+            ({"rebuild": True}, False),  # --rebuild goes through the skip rule instead
+        ):
+            with self.subTest(more):
+                forced = settings.Options(
+                    "ko", [], False, None, "never", ("manual",), "srt", "bulk", **more
+                )
+                self.assertEqual(forced.recheck_left_out, expected)
+
     def test_without_a_limit_only_complete_episodes_count_as_processed(self):
         done = {"status": "complete", "language": "ko"}
         partial = {"status": "partial", "language": "ko"}
@@ -470,7 +492,7 @@ class CommandLineErrorTests(helpers.FakeToolsTestCase):
 
         result = self.run_script(bad, expect=2)
 
-        self.assertIn("Expected a video URL", result.stderr)
+        self.assertIn("Expected a web link to an episode", result.stderr)
         self.assertFalse(self.out.exists())
 
     def test_help_describes_the_current_output(self):
