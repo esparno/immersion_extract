@@ -1,4 +1,4 @@
-"""Tests for the layer that asks "where does this episode come from?" (YouTube so far)."""
+"""Tests for the layer that asks "where does this episode come from?" (YouTube or a podcast)."""
 
 import unittest
 from pathlib import Path

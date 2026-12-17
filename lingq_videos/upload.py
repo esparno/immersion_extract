@@ -254,7 +254,7 @@ def find_links(folder: Path, titles: set[str]) -> dict[str, str]:
     links: dict[str, str] = {}
     names = read_saved_json(folder / EXTRAS_FOLDER / "filenames.json")
     for episode_id, url in _episodes_in_order(folder):
-        # Only a YouTube video has a link to put on its lesson (for now).
+        # Only a YouTube video has a video link; a podcast's page link comes from find_source_links.
         if names.get(episode_id) in titles and youtube.video_id_from_url(url) == episode_id:
             links[names[episode_id]] = youtube.watch_link(episode_id)
     older_list = folder / "playlist_episodes.txt"
