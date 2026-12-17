@@ -87,7 +87,12 @@ class FakeLingQ:
                 if detail := re.fullmatch(r"/api/v3/[^/]+/lessons/(\d+)/", split.path):
                     lesson = owner.lesson(int(detail[1]))
                     return self.reply(
-                        {"id": lesson["id"], "title": lesson["title"], "videoUrl": lesson["video"]}
+                        {
+                            "id": lesson["id"],
+                            "title": lesson["title"],
+                            "videoUrl": lesson["video"],
+                            "originalUrl": lesson.get("source"),
+                        }
                     )
                 if course := re.fullmatch(r"/api/v3/[^/]+/collections/(\d+)/", split.path):
                     found = owner.course(int(course[1]))
@@ -127,6 +132,8 @@ class FakeLingQ:
                     for field in ("title", "video"):
                         if field in body:
                             lesson[field] = body[field]
+                    if "originalUrl" in body:
+                        lesson["source"] = body["originalUrl"]
                     if "title" in body:
                         if owner.library_stale_updates > 0:  # the library keeps the old title
                             owner.library_stale_updates -= 1

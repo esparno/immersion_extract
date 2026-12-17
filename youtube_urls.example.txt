@@ -1,5 +1,0 @@
-# Copy this file to youtube_urls.txt (in the same folder) and add your videos.
-# One video URL per line. Blank lines and lines starting with # are ignored.
-#
-# https://www.youtube.com/watch?v=VIDEO_ID_1
-# https://www.youtube.com/watch?v=VIDEO_ID_2

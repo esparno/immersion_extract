@@ -470,7 +470,7 @@ class CommandLineErrorTests(helpers.FakeToolsTestCase):
 
         result = self.run_script(bad, expect=2)
 
-        self.assertIn("Expected a video URL", result.stderr)
+        self.assertIn("Expected a web link to an episode", result.stderr)
         self.assertFalse(self.out.exists())
 
     def test_help_describes_the_current_output(self):

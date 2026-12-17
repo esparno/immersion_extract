@@ -278,6 +278,21 @@ def _open_groups(titles: dict[str, str]) -> dict[str, _Group]:
     return groups
 
 
+def tagged_name(title: str, tags: list[str | None], taken: set[str]) -> str:
+    """The title with the first of these tags in brackets that makes the name unique.
+
+    The tags run from the most readable (a podcast episode's date) to the episode's ID, which
+    is last. If none is enough, the name made with the last one is returned.
+    """
+    name = ""
+    for tag in dict.fromkeys(t for t in tags if t):
+        suffix = f" [{tag}]"
+        name = shorten_title(title, MAX_NAME_BYTES - byte_size(suffix)) + suffix
+        if name.casefold() not in taken:
+            break
+    return name
+
+
 def plan_names(titles: dict[str, str], limit: int = MAX_NAME_BYTES) -> dict[str, str]:
     """Names for a group of episodes, such as a playlist, that fit the limit and differ.
 

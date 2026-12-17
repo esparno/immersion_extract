@@ -267,5 +267,39 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(len({n.casefold() for n in planned.values()}), len(planned))
 
 
+class TaggedNameTests(unittest.TestCase):
+    def test_the_first_tag_that_makes_the_name_unique_is_used(self):
+        taken = {"charla"}
+
+        self.assertEqual(
+            names.tagged_name("Charla", ["2024-01-05", "abc123"], taken), "Charla [2024-01-05]"
+        )
+
+    def test_the_next_tag_is_tried_when_the_first_is_taken_too(self):
+        taken = {"charla", "charla [2024-01-05]"}
+
+        self.assertEqual(
+            names.tagged_name("Charla", ["2024-01-05", "abc123"], taken), "Charla [abc123]"
+        )
+
+    def test_missing_tags_are_skipped_so_an_id_alone_still_works(self):
+        self.assertEqual(
+            names.tagged_name("Charla", [None, "abc123"], {"charla"}), "Charla [abc123]"
+        )
+
+    def test_when_nothing_is_enough_the_last_tags_name_is_returned(self):
+        taken = {"charla [2024-01-05]", "charla [abc123]"}
+
+        self.assertEqual(
+            names.tagged_name("Charla", ["2024-01-05", "abc123"], taken), "Charla [abc123]"
+        )
+
+    def test_a_long_title_is_cut_to_leave_room_for_the_tag(self):
+        name = names.tagged_name("Una " * 40, ["2024-01-05"], {"x"})
+
+        self.assertTrue(name.endswith(" [2024-01-05]"))
+        self.assertLessEqual(names.byte_size(name), names.MAX_NAME_BYTES)
+
+
 if __name__ == "__main__":
     unittest.main()

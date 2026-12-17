@@ -8,7 +8,7 @@ from typing import Any
 
 from . import macwhisper, sources, tools
 from .quality import audit
-from .errors import ProRequiredError
+from .errors import ProRequiredError, SkipEpisode
 from .files import (
     REPORT_FILE,
     UNTITLED_VIDEO,
@@ -74,6 +74,7 @@ def _new_report(url: str, info: dict[str, Any], stem: str, options: Options) -> 
         "title": clean_title(info.get("title"), UNTITLED_VIDEO),
         "url": url,
         "filename_stem": stem,
+        "name_tag": info.get("name_tag"),
         "language": options.language,
         "model": options.model or "selected in MacWhisper",
         "macwhisper_setting": options.macwhisper,
@@ -172,18 +173,21 @@ def process_episode(
     report_file = extras_dir / REPORT_FILE
     previous = read_saved_json(report_file).get("language")
     _forget_other_language(extras_dir, previous, options.profile)
-    source = sources.source_for(url)
+    source = sources.source_for_info(info, url)
+    options = options.for_source(source.name)
     for message in source.notices(info, options):
         print(f"    {message}", flush=True)
     report = _new_report(url, info, stem, options)
     write_json(report_file, report)
     try:
         delivered_mp3 = deliver_dir / f"{stem}.mp3"
+        if not is_valid_file(delivered_mp3) and (reason := source.skip_reason(info, options)):
+            raise SkipEpisode(reason)
         mp3 = (
             delivered_mp3
             if is_valid_file(delivered_mp3)
             else source.download_audio(
-                url, extras_dir if pairs_only else deliver_dir, f"{stem}.mp3", options
+                url, info, extras_dir if pairs_only else deliver_dir, f"{stem}.mp3", options
             )
         )
         found = Transcripts(tools.audio_duration_ms(mp3), report["sources"], options.profile)
@@ -199,6 +203,10 @@ def process_episode(
             report["errors"] = found.failures
     except ProRequiredError:
         raise
+    except SkipEpisode as exc:
+        report["status"] = "skipped"
+        report["skip_reason"] = str(exc)
+        print(f"    SKIPPED: {exc}", flush=True)
     except Exception as exc:
         report["status"] = "failed"
         report["errors"] = [str(exc)]

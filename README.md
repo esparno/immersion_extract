@@ -1,8 +1,8 @@
 # Immersion Extract
 
-Prepare YouTube videos and entire playlists for language study in [LingQ](https://www.lingq.com/) using [yt-dlp](https://github.com/yt-dlp/yt-dlp), FFmpeg and MacWhisper on macOS.
+Prepare YouTube videos, playlists and podcasts for language study in [LingQ](https://www.lingq.com/) using [yt-dlp](https://github.com/yt-dlp/yt-dlp), FFmpeg and MacWhisper on macOS.
 
-It downloads a video's audio, collects YouTube captions, transcribes the audio with MacWhisper, and produces timed SRT files to study from. It works with any language that YouTube has captions for and MacWhisper can transcribe: you give the language's code, such as `ko`, `es`, `fr`, `ja` or `pt-BR`. **Korean and Spanish are tested; every other language is experimental** (see [Languages](#languages)).
+It downloads an episode's audio (a YouTube video's, or a podcast episode's), collects the captions or transcript the source already has, transcribes the audio with MacWhisper, and produces timed SRT files to study from. It works with any language that MacWhisper can transcribe, and for YouTube any language it has captions for: you give the language's code, such as `ko`, `es`, `fr`, `ja` or `pt-BR`. **Korean and Spanish are tested; every other language is experimental** (see [Languages](#languages)).
 
 This is an independent tool; it is not affiliated with LingQ, YouTube or MacWhisper.
 
@@ -20,7 +20,7 @@ Import the MP3 and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's fo
 
 ## Features
 
-- Process a YouTube playlist, or a text file of individual video URLs.
+- Process a YouTube playlist, a podcast show (an Apple Podcasts link or an RSS feed), or a text file of individual episode links that can mix all of these.
 - Get one MP3 and one SRT per episode, with matching names.
 - Choose when MacWhisper runs and which transcript is preferred.
 - Works with the free or Pro version of MacWhisper, with your choice of model for each language.
@@ -118,15 +118,36 @@ immersion-extract --pl 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -l ko
 
 Replace `PLAYLIST_ID` with a real playlist ID. The script processes accessible, unique video IDs in playlist order. Invalid or unavailable entries may be skipped or reported as failed. Completed episodes are retained if others fail.
 
-### Process individual videos
+### Process a podcast show
 
-Copy the example list, then add one YouTube video URL per line:
+Give `--playlist` a show's Apple Podcasts link or its feed address:
 
 ```bash
-cp youtube_urls.example.txt youtube_urls.txt
+immersion-extract --playlist 'https://podcasts.apple.com/us/podcast/radio-ambulante/id527614348' -l es
+immersion-extract --playlist 'https://example.org/feed/podcast/' -l es
 ```
 
-Blank lines and lines beginning with `#` are ignored. Duplicate URL strings are skipped. A video URL containing `&list=...` still processes just that video in URL-list mode.
+- **Oldest first.** A show's episodes are processed oldest to newest, by publish date, so a course reads in order. `--reverse` flips that.
+- **Where the list comes from.** An Apple link gives two lists of the same show: Apple's own, which stops at the newest 200 episodes, and the show's feed, which is often complete but sometimes holds only the latest few hundred. With `--episode-list auto` (the default) the run uses whichever lists more, the feed if they tie, and says which it chose. `--episode-list apple` or `--episode-list rss` always uses that one. A feed address is always used as it is.
+- **Audio and transcripts.** Episodes are downloaded straight from the feed, with no YouTube tools. They have no YouTube-style captions. If the feed publishes a transcript for an episode as an SRT or VTT file (in the language you asked for), it counts as the `manual` transcript, and `auto` is never available. Otherwise MacWhisper transcribes the episode, so keep the `macwhisper` setting for podcasts at anything but `never`. Whether it runs when the feed has a transcript follows the same `macwhisper` values as YouTube's manual captions.
+- **Episodes that are left out.** Some episodes are skipped on purpose, with the reason shown as the run goes, listed in the run summary and saved in the episode's report as `skipped`. They are not failures and don't use up `--limit`, and they are looked at again on the next run. The reasons: the audio is over LingQ's 200 MiB limit (decided from the feed's size when it gives one, and checked again from what the server announces and from the finished file); the audio is not MP3 (M4A and WAV are not supported yet); the episode needs a login (HTTP 401 or 403), as subscribers-only episodes do; or the audio is much shorter than the feed says (under half its size or length), which is what a preview looks like. A title with words such as `preview` or `trailer` only gets a warning.
+- **Subscriptions.** Shows that need a subscription have no public feed on Apple Podcasts, and the run says so and stops.
+- **Language.** A show whose feed says it is in another language than `--language` stops the run before anything is downloaded, and an episode known to be in another language is left out. `--any-language` processes them anyway, with a warning. This check is for podcasts; YouTube videos only get a note.
+- **Names.** The show's folder is named after the show, ending in a short code. Two episodes with the same title are told apart by their publish date, like `Title [2024-01-05]`.
+
+Podcast lessons are uploaded to LingQ like any others, but without a video. Each gets a link to the episode's web page as its source instead (see [Uploading to LingQ](#uploading-to-lingq)). Settings can differ between YouTube and podcasts; see [Settings for each source](#settings-for-each-source).
+
+### Process individual episodes
+
+Copy the example list, then add one link per line:
+
+```bash
+cp episode_urls.example.txt episode_urls.txt
+```
+
+Each line can be a YouTube video, an Apple Podcasts episode link (the kind with `?i=` at the end) or a direct link to an MP3 file, mixed in any order. A feed address is a whole show, so it belongs after `--playlist`, not in the list. The list used to be called `youtube_urls.txt`: that name still works, with a note, if the new one doesn't exist.
+
+Blank lines and lines beginning with `#` are ignored. Duplicate links are skipped. A video URL containing `&list=...` still processes just that video in URL-list mode. The same episode reached by two different kinds of link (say an Apple link and its direct MP3 link) is not recognized as the same, so avoid listing it twice.
 
 ```bash
 # Use the language set in config.ini
@@ -145,8 +166,9 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 
 | Option | Description | Default |
 | --- | --- | --- |
-| `urls` (positional) | Path to a file of individual video URLs | `youtube_urls.txt` in the project folder |
-| `--playlist URL`, `--pl URL` | Process a YouTube playlist instead of a URL list | None |
+| `urls` (positional) | Path to a file of individual episode links | `episode_urls.txt` in the project folder |
+| `--playlist URL`, `--pl URL` | Process a whole show instead of a URL list: a YouTube playlist, an Apple Podcasts show link or a podcast feed address | None |
+| `--episode-list {auto,apple,rss}` | For an Apple Podcasts show: where the episode list comes from (see [Process a podcast show](#process-a-podcast-show)) | `auto` |
 | `--language CODE`, `-l CODE` | Transcript language, as a code such as `ko`, `es`, `fr`, `ja` or `pt-BR` | `language` under `[output]` in `config.ini`; an error if neither is set |
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
 | `--model MODEL_ID` | Override the MacWhisper model | `config.ini` setting, else the app's selection |
@@ -156,7 +178,9 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--rebuild` | Process videos an earlier run finished again, reusing the downloads and transcripts already saved, so changed settings apply to them (see below) | Off |
 | `--layout {bulk,episode}` | Organize output as one folder of pairs, or a folder per video | `config.ini` setting, else `bulk` for playlists and `episode` for URL lists |
 | `--batch-name NAME` | Folder name for a URL-list run with the bulk layout | The first video's title |
-| `--macwhisper MODE` | When to transcribe: `always`, `no_manual`, `missing_any`, `never` | `config.ini` setting, else `no_manual` |
+| `--any-language` | Process podcast shows and episodes that seem to be in another language than `--language` (with a warning) instead of stopping or leaving them out | Off |
+| `--macwhisper MODE` | When to transcribe: `always`, `no_manual`, `missing_any`, `never`. Applies to every source in the run | The source's setting, else `config.ini`'s `[transcription]` setting, else `no_manual` |
+| `--priority SOURCES` | Which transcript becomes the SRT, in order of preference: a comma-separated list of `manual`, `macwhisper`, `auto`, such as `manual,macwhisper`. Applies to every source in the run | The source's setting, else `config.ini`'s `[import]` setting, else `manual, macwhisper, auto` |
 | `--browser NAME`, `-b NAME`, `--cookies-from-browser NAME` | Browser from which yt-dlp reads cookies | `chrome` |
 | `--no-browser-cookies` | Disable browser cookie extraction | Off |
 | `--force` | Re-run MacWhisper even if a transcript is saved, and process finished videos again (like `--rebuild`) | Off |
@@ -224,6 +248,8 @@ cp config.example.ini config.ini
 | `api_key` under `[lingq]` | Your LingQ API key (the `LINGQ_API_KEY` variable is used first) | None |
 | `upload`, `upload_request_mb` under `[limits]` | For uploading: most lessons per run, and the largest request in megabytes | No limit, and 195 |
 | `priority` under `[import]` | Sources in order of preference: `manual`, `macwhisper`, `auto` | `manual, macwhisper, auto` |
+| `macwhisper`, `priority` under `[sources.youtube]` or `[sources.podcast]` | The same two settings for one kind of source only (below) | The general setting |
+| `episode_list` under `[sources.podcast]` | `auto`, `apple` or `rss`, like `--episode-list` | `auto` |
 
 | `macwhisper` value | MacWhisper runs |
 | --- | --- |
@@ -234,7 +260,23 @@ cp config.example.ini config.ini
 
 The first source in `priority` that is available becomes the episode's SRT. Leave a source out to never import it. A saved MacWhisper transcript is used under any `macwhisper` value.
 
-Command-line options override the file for a single run: `--output-dir`, `--model`, `--macwhisper`, `--layout`, `--limit` and `--reverse`. If you change `directory`, move your existing output there, or it will be downloaded and transcribed again.
+### Settings for each source
+
+Sources differ in how good their transcripts are, so `macwhisper` and `priority` can be set for YouTube and for podcasts (Apple Podcasts and feeds share one group):
+
+```ini
+[sources.youtube]
+macwhisper = no_manual
+
+[sources.podcast]
+macwhisper = always
+priority = manual, macwhisper
+episode_list = auto
+```
+
+For each episode the first of these that is set wins: the command-line option (`--macwhisper`, `--priority`), then its source's section, then `[transcription]` and `[import]`. There are no settings for a single show: pass an option for that run. For a podcast, `manual` means a transcript published in the show's feed, and `auto` is ignored.
+
+Command-line options override the file for a single run: `--output-dir`, `--model`, `--macwhisper`, `--priority`, `--layout`, `--limit` and `--reverse`. If you change `directory`, move your existing output there, or it will be downloaded and transcribed again.
 
 ## Languages
 
@@ -275,7 +317,7 @@ Playlist Title__PLAYLIST_ID/
 │   └── Episode Two.srt
 ├── Extras/              # original captions, MacWhisper output and details, per episode
 ├── episodes.txt         # title and URL of every episode
-└── report.json          # summary, including failures
+└── report.json          # summary, including failures and left-out episodes
 ```
 
 A URL list in bulk layout is arranged the same way. Its folder is named after the first video, or by `--batch-name`.
@@ -359,7 +401,7 @@ immersion-extract courses "test upload"
 - **Only this run's episodes.** Add `--upload-all` to also upload episodes from earlier runs, first, before this run's downloads. It turns uploading on by itself.
 - **Nothing is remembered on your computer.** The course itself says what is there: a lesson whose title is already in the course is skipped, with a message naming it as it goes and one line at the end saying how many were skipped. Only lessons that really weren't uploaded are listed at the end, each with the reason. Delete a lesson in LingQ, and the next run sends it again. A lesson already there without its video gets just the video.
 - **Titles and order.** A lesson is titled by its file name and added in playlist order (LingQ adds new lessons to the end of an existing course). If a lesson's title is taken in the course by a different video, it is sent as `Title [videoID]`.
-- **YouTube video on each lesson.** LingQ's import has no place for a link, so after the upload each lesson is updated with its video, which makes LingQ show the video with the lesson. A lesson that was just sent is found by the number LingQ gave it in its reply, so it gets the right video even if LingQ changed its title. The links come from `episodes.txt` (or `playlist_episodes.txt` in folders made by older versions). A lesson with no link is still uploaded. A video LingQ doesn't keep is retried, and one that can't be added is listed; the next run adds just the video. For a lesson that was already in the course, the title is used to find it, and a course with two lessons of exactly the same title gets no video on those two, since it can't tell them apart.
+- **YouTube video on each lesson.** LingQ's import has no place for a link, so after the upload each lesson is updated with its video, which makes LingQ show the video with the lesson. A lesson that was just sent is found by the number LingQ gave it in its reply, so it gets the right video even if LingQ changed its title. The links come from `episodes.txt` (or `playlist_episodes.txt` in folders made by older versions). A lesson with no link is still uploaded. **Podcast lessons** get no video. Each is given the address of the episode's web page (the Apple Podcasts page for an Apple episode, the audio address for a direct link) as its source, the same way, and the first source link LingQ refuses stops the rest of that run's source links, which are reported. A video LingQ doesn't keep is retried, and one that can't be added is listed; the next run adds just the video. For a lesson that was already in the course, the title is used to find it, and a course with two lessons of exactly the same title gets no video on those two, since it can't tell them apart.
 - **Long lessons.** LingQ cuts any lesson at about 6,000 words and names the parts `1: Title`, `2: Title`, and so on. The `1:` and `2:` are LingQ's part numbers, not episode numbers, so `2: 10. La Guerra Fría` is part 2 of the lesson called `10. La Guerra Fría`. The parts keep those names. The tool treats them as the lesson: it doesn't send the lesson again on a later run, and it puts the video on every part. The run says when LingQ did this. LingQ makes the parts one after another, so after an import the tool reads the course again, waiting up to about a minute, until each split lesson's parts have stopped appearing, so that every part gets the video. A split lesson that still shows only its first part is noted, and a later run with `--upload-all` adds the video to the rest.
 - **Notes from LingQ.** If LingQ splits a lesson, or titles a lesson differently from the title that was sent, the upload summary lists it under "Notes from LingQ". In the second case the tool also renames the lesson back to the title that was sent, found by the number LingQ gave it, so a later run recognizes it; if the rename is refused, the note says so. Only lessons just sent are ever renamed, and never the parts of a split lesson. LingQ's library pages read their own copy of each title, which can keep the old one after a rename, so after renaming the tool waits (up to about a minute) for the library to show the new title and, if it doesn't, renames the lesson away and back to refresh it. A note says if it still hadn't caught up.
 - **How it ends.** Each upload finishes with an "Upload summary" and a last line that says how it went: `Success: 14 lessons uploaded to "Temporada I" (course 3005921).`, `Nothing new to upload: everything was already in the course.`, or `Finished with problems: N could not be done (listed above).` In a download run the upload's lines go inside the "Run summary" (after the download lines) instead of a second heading, except for the earlier episodes of `--upload-all`, which are uploaded first and have their own. If lessons of the folder are in the course without their video, one more line says how many, and to run with `--upload-all` to add them. The exit status is non-zero when there were problems, including a lesson that was too big to send.
@@ -408,6 +450,7 @@ The built-in checks validate cue timing and that the SRT matches the transcript.
 - **Changed a setting? Use `--rebuild`.** A finished video isn't looked at again, so a new `priority`, `caption_variants`, `macwhisper` mode or any of the subtitle settings under `[languages]` (such as `max_chars`) doesn't reach it on its own. `--rebuild` processes finished videos again using what is already saved: the SRT is rebuilt, and a different caption track is fetched if you now prefer one. Saved audio, captions and transcripts are reused, so nothing is downloaded or transcribed again unless a video is missing something your settings now call for (for example a MacWhisper transcript, after switching `macwhisper` to `always`). Lessons already uploaded to LingQ are not replaced.
 - Use `--force` to transcribe again, for example after changing models. It also processes finished videos again, and does not download audio or captions again.
 - A folder holds one language. Codes for the same language (`es` and `es-MX`) count as one. To process the same videos in a different language, use a different `--output-dir`, or add `--force` to switch the folder: saved captions and transcripts from the old language are then redone.
+- An episode that was left out on purpose (too big for LingQ, not MP3, behind a login, a preview, or in another language) is listed under "Left out" in the run summary and is looked at again on the next run. It is not counted as a failure.
 - One failed episode does not stop the run. Check `report.json` in the playlist or batch folder (bulk layout), or `Extras/report.json` in a video's folder (episode layout).
 
 ## Troubleshooting
@@ -445,6 +488,10 @@ Confirm the dependencies in the installation section, especially `mw version`. C
 
 Not every video has captions in the requested language. Missing tracks are normal. If YouTube lists a track but the download fails, consult the episode report and rerun after resolving the underlying error. The next source in your `priority` setting is used instead.
 
+### A podcast episode was left out
+
+The run says why, as `SKIPPED: reason`, and the reason is saved as `skip_reason` in the episode's `report.json`. Too big means the audio is over LingQ's 200 MiB limit; there is no way to shrink it yet. A login or preview message usually means the episode is for subscribers, which isn't supported. For a language message, check `--language`, or use `--any-language` if the feed's language setting is simply wrong. Fix the cause and rerun: left-out episodes are tried again.
+
 ### Large playlists or interrupted runs
 
 Episodes are processed one at a time. If errors repeat, fix the issue, test one video and rerun the same playlist; existing successful artifacts can be reused.
@@ -460,6 +507,8 @@ The code is in the `lingq_videos/` package, one module per job:
 | `runs.py` | A whole run: a playlist, a batch of URLs, or a list of videos |
 | `episode.py` | One episode: its audio, transcripts and chosen SRT |
 | `youtube.py`, `tools.py` | Talking to YouTube and the external programs |
+| `sources.py`, `shows.py` | What a source of episodes has to provide, and which source a link belongs to |
+| `podcast.py`, `feeds.py`, `apple.py`, `fetch.py` | Podcasts: Apple links and lookups, reading RSS feeds, and downloading audio over plain HTTP |
 | `macwhisper.py` | Running MacWhisper and reading its output |
 | `subtitles.py`, `grouping.py`, `quality.py` | Reading, joining and checking subtitles |
 | `names.py` | Short, unique file names that fit LingQ's title limit |
@@ -483,7 +532,7 @@ Run the test suite from the project directory:
 python3 -m unittest discover -s tests -v
 ```
 
-Tests cover transcript parsing and grouping, settings and options, source priority, both layouts, `--limit`, caching, input checking, failure handling, and the upload and courses commands. External tools are simulated in the workflow tests, and the upload tests talk to a small local stand-in for LingQ. The test setup removes `LINGQ_API_KEY` and points the API address at nothing, so no test can reach the real LingQ or use your key.
+Tests cover transcript parsing and grouping, settings and options (including each source's own settings), source priority, podcast feeds and Apple lookups (against local stand-ins, never the real services), feed transcripts, left-out episodes, both layouts, `--limit`, caching, input checking, failure handling, and the upload and courses commands. External tools are simulated in the workflow tests, and the upload tests talk to a small local stand-in for LingQ. The test setup removes `LINGQ_API_KEY` and points the API address at nothing, so no test can reach the real LingQ or use your key.
 
 ## Responsible use
 

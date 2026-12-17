@@ -88,11 +88,37 @@ class SingleVideoTests(SingleVideoTestCase):
         self.assertEqual(info.read_text(encoding="utf-8"), expected)
 
     def test_default_url_file_is_read_from_beside_the_script(self):
-        (self.script_dir / "youtube_urls.txt").write_text("https://youtube.com/watch?v=both\n")
+        (self.script_dir / "episode_urls.txt").write_text("https://youtube.com/watch?v=both\n")
 
-        self.run_script()
+        result = self.run_script()
 
         self.assertTrue((self.video_folder("both") / f"{STEM}.srt").is_file())
+        self.assertNotIn("Note: reading", result.stdout)
+
+    def test_the_old_default_file_name_still_works_with_a_note_about_the_new_one(self):
+        (self.script_dir / "youtube_urls.txt").write_text("https://youtube.com/watch?v=both\n")
+
+        result = self.run_script()
+
+        self.assertTrue((self.video_folder("both") / f"{STEM}.srt").is_file())
+        self.assertIn(
+            "Note: reading youtube_urls.txt, which is now called episode_urls.txt", result.stdout
+        )
+
+    def test_the_new_file_name_wins_when_both_exist(self):
+        (self.script_dir / "youtube_urls.txt").write_text("https://youtube.com/watch?v=auto\n")
+        (self.script_dir / "episode_urls.txt").write_text("https://youtube.com/watch?v=both\n")
+
+        result = self.run_script()
+
+        self.assertTrue((self.video_folder("both") / f"{STEM}.srt").is_file())
+        self.assertFalse((self.out / f"{STEM}__auto").exists())
+        self.assertNotIn("Note: reading", result.stdout)
+
+    def test_without_any_default_file_the_error_names_the_new_one(self):
+        result = self.run_script(expect=2)
+
+        self.assertIn("episode_urls.txt", result.stderr)
 
     def test_browser_cookie_options(self):
         urls = self.write_urls("both")

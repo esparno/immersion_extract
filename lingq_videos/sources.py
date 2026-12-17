@@ -2,7 +2,7 @@
 
 A source knows how to list a show, describe one episode, fetch its audio, and collect any
 transcripts the source itself carries. The rest of the program asks the source for these and
-doesn't care which kind it is. YouTube is the only source so far.
+doesn't care which kind it is. The sources are YouTube and podcasts.
 """
 
 from __future__ import annotations
@@ -10,7 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from . import youtube
+from . import podcast, youtube
+from .shows import Show
 
 if TYPE_CHECKING:
     from .episode import Transcripts
@@ -26,8 +27,8 @@ class Source(Protocol):
     def get_info(self, url: str, options: Options) -> dict[str, Any]:
         """The details of one episode (at least its "id", "title" and "webpage_url")."""
 
-    def list_show(self, url: str, options: Options) -> tuple[dict[str, Any], list[dict[str, str]]]:
-        """A show's details, and its episodes as {"id", "title", "url"} in the show's order."""
+    def list_show(self, url: str, options: Options) -> Show:
+        """A show's details and episodes, in the order they should be processed."""
 
     def episode_id(self, url: str) -> str | None:
         """The ID of the episode a link points to, or None if the link isn't an episode's."""
@@ -35,7 +36,12 @@ class Source(Protocol):
     def notices(self, info: dict[str, Any], options: Options) -> list[str]:
         """Things worth telling the user about an episode before it is processed."""
 
-    def download_audio(self, url: str, folder: Path, filename: str, options: Options) -> Path:
+    def skip_reason(self, info: dict[str, Any], options: Options) -> str | None:
+        """Why this episode should be left out before its audio is fetched, or None."""
+
+    def download_audio(
+        self, url: str, info: dict[str, Any], folder: Path, filename: str, options: Options
+    ) -> Path:
         """Fetch the episode's audio into a folder as an MP3 with this file name."""
 
     def collect_captions(
@@ -57,8 +63,9 @@ class YouTubeSource:
     def get_info(self, url: str, options: Options) -> dict[str, Any]:
         return youtube.get_info(url, options.cookies)
 
-    def list_show(self, url: str, options: Options) -> tuple[dict[str, Any], list[dict[str, str]]]:
-        return youtube.get_playlist_info(url, options.cookies)
+    def list_show(self, url: str, options: Options) -> Show:
+        info, episodes = youtube.get_playlist_info(url, options.cookies)
+        return Show(info, episodes)
 
     def episode_id(self, url: str) -> str | None:
         return youtube.video_id_from_url(url)
@@ -70,7 +77,12 @@ class YouTubeSource:
         )
         return [message for message in messages if message]
 
-    def download_audio(self, url: str, folder: Path, filename: str, options: Options) -> Path:
+    def skip_reason(self, info: dict[str, Any], options: Options) -> str | None:
+        return None  # a YouTube video is only warned about (see notices)
+
+    def download_audio(
+        self, url: str, info: dict[str, Any], folder: Path, filename: str, options: Options
+    ) -> Path:
         return youtube.download_mp3(url, folder, options.cookies, filename)
 
     def collect_captions(
@@ -88,8 +100,13 @@ YOUTUBE = YouTubeSource()
 
 
 def source_for(url: str) -> Source:
-    """The source a link belongs to. Every link is treated as YouTube until others exist."""
-    return YOUTUBE
+    """The source a link belongs to: a podcast link, or else YouTube, as ever."""
+    return podcast.PODCAST if podcast.kind_of(url) else YOUTUBE
+
+
+def source_for_info(info: dict[str, Any], url: str) -> Source:
+    """The source an episode came from, which its own details say (its link may be a web page)."""
+    return podcast.PODCAST if info.get("source") == podcast.NAME else source_for(url)
 
 
 def episode_id(url: str) -> str | None:

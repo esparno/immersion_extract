@@ -4,8 +4,8 @@
 # A test checks that every option the program has is listed here.
 
 # The options of each command, and the ones that take a value (the next word).
-_immersion_extract_main_options="-h --help --playlist --pl -l --language --output-dir --layout --batch-name -n --limit --reverse --no-reverse --retry --rebuild --model --macwhisper -b --browser --cookies-from-browser --no-browser-cookies --force --upload --no-upload --upload-all --course-name --course-id"
-_immersion_extract_main_valued="--playlist --pl -l --language --output-dir --layout --batch-name -n --limit --model --macwhisper -b --browser --cookies-from-browser --course-name --course-id"
+_immersion_extract_main_options="-h --help --playlist --pl -l --language --output-dir --layout --batch-name -n --limit --reverse --no-reverse --retry --rebuild --episode-list --any-language --model --macwhisper --priority -b --browser --cookies-from-browser --no-browser-cookies --force --upload --no-upload --upload-all --course-name --course-id"
+_immersion_extract_main_valued="--playlist --pl -l --language --output-dir --layout --batch-name -n --limit --episode-list --model --macwhisper --priority -b --browser --cookies-from-browser --course-name --course-id"
 _immersion_extract_upload_options="-h --help --course-name --course-id -l --language -n --limit --request-mb --output-dir --dry-run"
 _immersion_extract_upload_valued="--course-name --course-id -l --language -n --limit --request-mb --output-dir"
 _immersion_extract_courses_options="-h --help -l --language"
@@ -22,6 +22,7 @@ _immersion_extract_values() {
   case "$1" in
     -l | --language) COMPREPLY=($(compgen -W "ko es fr de it ja pt pt-BR zh" -- "$2")) ;;
     --layout) COMPREPLY=($(compgen -W "bulk episode" -- "$2")) ;;
+    --episode-list) COMPREPLY=($(compgen -W "auto apple rss" -- "$2")) ;;
     --macwhisper) COMPREPLY=($(compgen -W "always no_manual missing_any never" -- "$2")) ;;
     -b | --browser | --cookies-from-browser) COMPREPLY=($(compgen -W "chrome firefox safari brave edge" -- "$2")) ;;
     --output-dir) _immersion_extract_paths -d "$2" ;;

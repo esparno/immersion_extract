@@ -56,6 +56,60 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual((example.upload_bulk, example.upload_episode), (False, False))
         self.assertIsNone(example.lingq_api_key)
 
+    def test_source_sections_are_empty_by_default_and_the_example_sets_none(self):
+        self.assertEqual(settings.load_settings(self.config).sources, {})
+        self.assertEqual(settings.load_settings(ROOT / "config.example.ini").sources, {})
+
+    def test_each_source_can_set_its_own_macwhisper_priority_and_episode_list(self):
+        loaded = self.load(
+            "[sources.youtube]\nmacwhisper = never\n"
+            "[sources.podcast]\nMacWhisper = always\npriority = manual, macwhisper\n"
+            "episode_list = RSS\n"
+        )
+
+        self.assertEqual(loaded.sources["youtube"], settings.SourceSettings("never", None, None))
+        self.assertEqual(
+            loaded.sources["podcast"],
+            settings.SourceSettings("always", ("manual", "macwhisper"), "rss"),
+        )
+        self.assertEqual(loaded.macwhisper, "no_manual")  # the general settings are untouched
+
+    def test_source_settings_are_checked(self):
+        for bad in (
+            "[sources.youtube]\nepisode_list = rss\n",  # only podcasts have episode lists
+            "[sources.youtube]\nmacwhisper = sometimes\n",
+            "[sources.podcast]\npriority = manual, manual\n",
+            "[sources.podcast]\nepisode_list = both\n",
+            "[sources.podcast]\nmacwhisper =\n",
+            "[sources.podcast]\nlanguage = es\n",
+            "[sources.spotify]\nmacwhisper = never\n",
+        ):
+            with self.subTest(bad), self.assertRaises(errors.WorkflowError):
+                self.load(bad)
+
+    def test_a_command_line_option_wins_over_the_source_which_wins_over_the_general_setting(self):
+        loaded = self.load(
+            "[transcription]\nmacwhisper = missing_any\n[import]\npriority = auto\n"
+            "[sources.podcast]\nmacwhisper = always\n"
+        )
+
+        plain = settings.source_choices(loaded, None, None)
+        self.assertEqual(plain["youtube"], settings.SourceChoices("missing_any", ("auto",)))
+        self.assertEqual(plain["podcast"], settings.SourceChoices("always", ("auto",)))
+        flagged = settings.source_choices(loaded, "never", ("macwhisper",))
+        self.assertEqual(flagged["youtube"], settings.SourceChoices("never", ("macwhisper",)))
+        self.assertEqual(flagged["podcast"], settings.SourceChoices("never", ("macwhisper",)))
+
+    def test_options_use_the_choices_of_the_episodes_source(self):
+        base = settings.Options("es", [], False, None, "no_manual", ("manual",), "srt", "bulk")
+        choices = {"podcast": settings.SourceChoices("always", ("macwhisper", "manual"))}
+        options = settings.replace(base, source_choices=choices)
+
+        self.assertEqual(options.for_source("podcast").macwhisper, "always")
+        self.assertEqual(options.for_source("podcast").priority, ("macwhisper", "manual"))
+        self.assertIs(options.for_source("youtube"), options)  # nothing set: as it was
+        self.assertEqual(options.macwhisper, "no_manual")
+
     def test_the_upload_limit_setting(self):
         self.assertIsNone(settings.load_settings(self.config).upload_limit)
         self.assertEqual(self.load("[limits]\nupload = 3\n").upload_limit, 3)

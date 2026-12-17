@@ -211,8 +211,8 @@ def video_folder_lesson(folder: Path) -> Lesson | None:
     audio, subtitles = folder / f"{stem}.mp3", folder / f"{stem}.srt"
     if not (audio.is_file() and subtitles.is_file()):
         return None
-    link = upload.watch_url(str(report.get("url") or ""))
-    return Lesson(str(stem), audio, subtitles, link)
+    url = str(report.get("url") or "")
+    return Lesson(str(stem), audio, subtitles, upload.watch_url(url), upload.web_link(url))
 
 
 def upload_videos(

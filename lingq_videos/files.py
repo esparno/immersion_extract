@@ -12,6 +12,8 @@ from typing import Any
 from .errors import WorkflowError
 
 
+MIB = 1024 * 1024
+MAX_AUDIO_BYTES = 200 * MIB  # LingQ's import page refuses audio files larger than this
 MAX_NAME_LENGTH = 88  # longest folder name made from a title (episode file names are shorter)
 UNTITLED_VIDEO = "Untitled Video"
 REPORT_FILE = "report.json"  # an episode's report, and a run's summary

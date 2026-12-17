@@ -116,9 +116,10 @@ def _print_requests(plan: upload.UploadPlan) -> None:
         print(f"  Request {number}: {len(request)} lessons, {total:.0f} MB")
         for lesson in request:
             print(f"    {lesson.title}  ({lesson.size / MIB:.1f} MB)")
-    missing = [lesson for request in plan.requests for lesson in request if not lesson.link]
+    lessons = [lesson for request in plan.requests for lesson in request]
+    missing = [lesson for lesson in lessons if not (lesson.link or lesson.source_url)]
     if missing:
-        print(f"  No YouTube link found for {len(missing)} of these lessons")
+        print(f"  No source link found for {len(missing)} of these lessons")
 
 
 def upload_command(argv: list[str]) -> int:

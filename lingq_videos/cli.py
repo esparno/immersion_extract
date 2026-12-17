@@ -16,13 +16,17 @@ from .settings import (
     DEFAULT_OUTPUT_DIR,
     LAYOUTS,
     MACWHISPER_MODES,
+    EPISODE_LISTS,
     PROJECT_DIR,
     Options,
     Settings,
+    SourceSettings,
     UploadChoices,
     command_name,
     language_argument,
     load_settings,
+    priority_argument,
+    source_choices,
 )
 from .tools import ensure_tools
 from .upload_cli import courses_command, upload_command
@@ -38,9 +42,11 @@ def build_parser() -> argparse.ArgumentParser:
        {prog} upload FOLDER [options]
        {prog} courses [TEXT] [options]""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="YouTube → MP3 + timed SRT for LingQ (audio only, no video download).\n"
-        "Each video becomes an MP3 and an SRT (from YouTube's captions, or transcribed with "
-        "MacWhisper)\nthat can be imported into LingQ, or uploaded to a LingQ course for you.",
+        description="YouTube and podcasts → MP3 + timed SRT for LingQ "
+        "(audio only, no video download).\n"
+        "Each episode becomes an MP3 and an SRT (from the captions or transcript the source has,\n"
+        "or transcribed with MacWhisper) that can be imported into LingQ, or uploaded to a\n"
+        "LingQ course for you.",
         epilog=f"""commands (add --help after either for its options):
   {prog} upload FOLDER      send a finished playlist or batch folder to a LingQ course
   {prog} courses [TEXT]     list your LingQ courses and their numbers
@@ -52,7 +58,10 @@ examples:
   # the same, then upload it to a LingQ course named like the playlist
   {prog} --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --upload
 
-  # the videos listed in a text file, one folder per video
+  # a podcast show, from its Apple Podcasts link or its feed address
+  {prog} --playlist 'https://podcasts.apple.com/us/podcast/radio-ambulante/id527614348' -l es
+
+  # the episodes listed in a text file (YouTube, Apple Podcasts and MP3 links), one folder each
   {prog} my_urls.txt --layout episode
 
 Defaults come from {CONFIG_FILENAME} (see config.example.ini); an option given here
@@ -65,14 +74,16 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         nargs="?",
         type=Path,
         default=None,
-        help="A text file with one video URL per line (default: youtube_urls.txt beside this "
+        help=f"A text file with one episode link per line: YouTube videos, Apple Podcasts "
+        f"episodes or direct MP3 links, mixed if you like (default: {URLS_FILE} beside this "
         "script). Not used with --playlist",
     )
     what.add_argument(
         "--playlist",
         "--pl",
         metavar="YOUTUBE_PLAYLIST_URL",
-        help="Process every video in this YouTube playlist, instead of a URL file",
+        help="Process every episode of this show instead of a URL file: a YouTube playlist, "
+        "an Apple Podcasts show link, or a podcast feed address",
     )
     what.add_argument(
         "-n",
@@ -88,6 +99,13 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         action=argparse.BooleanOptionalAction,
         help=f"Process the videos last to first (--no-reverse turns off a {CONFIG_FILENAME} "
         "setting). With --limit, the limit then counts from the end of the list",
+    )
+    what.add_argument(
+        "--episode-list",
+        choices=EPISODE_LISTS,
+        help="For an Apple Podcasts show: where the list of episodes comes from. auto uses "
+        "whichever lists more (the feed if they tie), apple or rss always uses that one "
+        f"(default: the episode_list setting in {CONFIG_FILENAME}, else auto)",
     )
     what.add_argument(
         "--retry",
@@ -116,8 +134,25 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         choices=MACWHISPER_MODES,
         help="When to transcribe with MacWhisper: always = every video; no_manual = when "
         "YouTube has no manual captions; missing_any = unless it has both manual and "
-        f"automatic captions; never (default: {CONFIG_FILENAME} setting, else "
+        "automatic captions; never. Applies to every source in the run (default: the "
+        f"source's setting in {CONFIG_FILENAME}, else the [transcription] setting, else "
         f"{DEFAULT_MACWHISPER})",
+    )
+    transcription.add_argument(
+        "--priority",
+        type=priority_argument,
+        metavar="SOURCES",
+        help="Which transcript becomes the SRT, as a comma-separated list in order of "
+        "preference from manual, macwhisper and auto, such as manual,macwhisper. For a "
+        "podcast, manual means a transcript published in its feed, and auto is ignored "
+        "(default: the source's setting in "
+        f"{CONFIG_FILENAME}, else the [import] setting)",
+    )
+    transcription.add_argument(
+        "--any-language",
+        action="store_true",
+        help="Process podcast episodes and shows that seem to be in another language than "
+        "--language, with a warning, instead of leaving them out",
     )
     transcription.add_argument("--model", help="Use this MacWhisper model ID for this run")
     transcription.add_argument(
@@ -228,8 +263,22 @@ def _upload_choices(
     )
 
 
+URLS_FILE = "episode_urls.txt"
+OLD_URLS_FILE = "youtube_urls.txt"  # what the list was called before podcasts
+
+
+def default_urls_file() -> Path:
+    """The list read when no file is given: episode_urls.txt, or the old name if that is
+    the one that exists (with a note about the new name)."""
+    current, old = PROJECT_DIR / URLS_FILE, PROJECT_DIR / OLD_URLS_FILE
+    if not current.is_file() and old.is_file():
+        print(f"Note: reading {OLD_URLS_FILE}, which is now called {URLS_FILE}.", flush=True)
+        return old
+    return current
+
+
 def read_url_file(path: Path) -> list[str]:
-    """Return the unique video URLs in a file, ignoring blank lines and # comments."""
+    """Return the unique links in a file, ignoring blank lines and # comments."""
     if not path.is_file():
         raise WorkflowError(f"URLs file not found: {path}")
     urls: list[str] = []
@@ -238,11 +287,11 @@ def read_url_file(path: Path) -> list[str]:
         if not line or line.startswith("#"):
             continue
         if not line.startswith(("https://", "http://")):
-            raise WorkflowError(f"Expected a video URL, got: {line[:100]}")
+            raise WorkflowError(f"Expected a web link to an episode, got: {line[:100]}")
         if line not in urls:
             urls.append(line)
     if not urls:
-        raise WorkflowError("The URLs file has no video links")
+        raise WorkflowError("The URLs file has no links")
     return urls
 
 
@@ -286,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.batch_name and (args.playlist or layout != "bulk"):
             raise WorkflowError("--batch-name only applies to a URL list with the bulk layout")
         # Read the inputs before creating anything, so a bad file fails cleanly.
-        urls = [] if args.playlist else read_url_file(args.urls or PROJECT_DIR / "youtube_urls.txt")
+        urls = [] if args.playlist else read_url_file(args.urls or default_urls_file())
         options = Options(
             language=language,
             profile=profile,
@@ -298,11 +347,16 @@ def main(argv: list[str] | None = None) -> int:
             or settings.models.get("default"),
             macwhisper=args.macwhisper or settings.macwhisper,
             priority=settings.priority,
+            source_choices=source_choices(settings, args.macwhisper, args.priority),
             transcript_format=settings.transcript_format,
             layout=layout,
             limit=limit,
             retry=args.retry,
             rebuild=args.rebuild,
+            any_language=args.any_language,
+            episode_list=args.episode_list
+            or settings.sources.get("podcast", SourceSettings()).episode_list
+            or "auto",
             reverse=reverse,
             upload=_upload_choices(
                 args, settings, layout, has_group=bool(args.playlist) or layout == "bulk"

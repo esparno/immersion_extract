@@ -67,16 +67,16 @@ class YouTubeSourceTests(unittest.TestCase):
     def test_a_playlist_is_listed_with_the_runs_cookies(self):
         listing = ({"id": "PL1"}, [{"id": "x", "title": "T", "url": "u"}])
         with mock.patch.object(youtube, "get_playlist_info", return_value=listing) as get_list:
-            result = sources.YOUTUBE.list_show("https://youtube.com/playlist?list=PL1", options())
+            show = sources.YOUTUBE.list_show("https://youtube.com/playlist?list=PL1", options())
 
-        self.assertEqual(result, listing)
+        self.assertEqual((show.info, show.episodes, show.details), (*listing, {}))
         get_list.assert_called_once_with("https://youtube.com/playlist?list=PL1", COOKIES)
 
     def test_audio_is_downloaded_into_the_folder_under_the_name_given(self):
         folder = Path("/somewhere")
         with mock.patch.object(youtube, "download_mp3", return_value=folder / "a.mp3") as download:
             result = sources.YOUTUBE.download_audio(
-                "https://youtu.be/x", folder, "a.mp3", options()
+                "https://youtu.be/x", {"id": "x"}, folder, "a.mp3", options()
             )
 
         self.assertEqual(result, folder / "a.mp3")
