@@ -527,6 +527,8 @@ Format and check the code with [ruff](https://docs.astral.sh/ruff/) (its setting
 ruff format . && ruff check .
 ```
 
+To have this done for you on every commit, install the [pre-commit](https://pre-commit.com/) hook once (`pip install pre-commit && pre-commit install`). It formats the code and fixes what ruff can fix, using the same ruff version as CI. CI still checks the formatting, in case the hook was skipped.
+
 Run the test suite from the project directory:
 
 ```bash
