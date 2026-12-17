@@ -522,6 +522,26 @@ class LanguageTests(unittest.TestCase):
             with self.subTest(info):
                 self.assertIsNone(podcast.PODCAST.skip_reason(info, options()))
 
+    def test_a_language_that_is_not_a_clear_code_counts_as_unknown(self):
+        for written in (
+            "Spanish",
+            "spa",
+            "español",
+            "es_MX",
+            " ES-mx ",
+            "Spanish (Mexico)",
+            "",
+            "-",
+        ):
+            with self.subTest(written):
+                self.assertIsNone(podcast.PODCAST.skip_reason({"language": written}, options()))
+                podcast.check_show_language(written, options())
+
+    def test_a_clear_code_in_another_language_still_counts_whatever_its_spelling(self):
+        for written in ("en", "EN-us", "en_GB", "zh-Hans-CN"):
+            with self.subTest(written):
+                self.assertIn("not", podcast.PODCAST.skip_reason({"language": written}, options()))
+
     def test_processing_anyway_gives_a_warning(self):
         (message,) = podcast.PODCAST.notices({"language": "en"}, options(any_language=True))
 

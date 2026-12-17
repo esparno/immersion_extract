@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -168,10 +169,24 @@ def _too_big(size: int | None) -> str | None:
     return None
 
 
+_LANGUAGE_CODE = re.compile(r"[a-z]{2}(-[a-z0-9]+)*")  # es, en-us, pt-br, zh-hans-cn
+
+
+def _declared_language(value: object) -> str | None:
+    """A feed's language as a code like "es-mx", or None if it isn't one.
+
+    Feeds are written by hand: they say "Spanish", "spa" or "es_MX" as often as "es-MX". Only
+    what is clearly a two-letter code, with an optional region, is trusted enough to stop a
+    show over; anything else counts as unknown.
+    """
+    code = str(value or "").strip().lower().replace("_", "-")
+    return code if _LANGUAGE_CODE.fullmatch(code) else None
+
+
 def _wrong_language(info: dict[str, Any], profile: LanguageProfile) -> str | None:
     """A message if the episode's language is known and is not the one asked for."""
-    spoken = info.get("language")
-    if spoken and not same_language(str(spoken), profile.code):
+    spoken = _declared_language(info.get("language"))
+    if spoken and not same_language(spoken, profile.code):
         return f'seems to be in {spoken}, not "{profile.code}"'
     return None
 
