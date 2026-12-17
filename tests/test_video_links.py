@@ -79,6 +79,25 @@ class VideoLinkTests(UploadTestCase):
         self.assertEqual(len(self.lingq.patches), 3)
         self.assertEqual(self.video_of("Uno"), f"{WATCH}vid000")
 
+    def test_a_lesson_lingq_is_still_working_on_is_tried_again_until_it_is_ready(self):
+        self.make_folder(["Uno"])
+        self.lingq.locked_updates = 3  # "locked" while LingQ reads the text
+
+        result = self.upload(self.folder)
+
+        self.assertNotIn("LINK NOT ADDED", result.stdout)
+        self.assertEqual(self.video_of("Uno"), f"{WATCH}vid000")
+
+    def test_a_lesson_that_is_locked_when_it_is_read_back_is_waited_for_too(self):
+        self.make_folder(["Uno"])
+        self.lingq.locked_reads = 3  # the update is accepted; the check that it was kept is not
+
+        result = self.upload(self.folder)
+
+        self.assertNotIn("LINK NOT ADDED", result.stdout)
+        self.assertEqual(self.video_of("Uno"), f"{WATCH}vid000")
+        self.assertEqual(len(self.lingq.patches), 1)  # not sent again: only the read waited
+
     def test_a_link_that_is_never_kept_is_reported(self):
         self.make_folder(["Uno"])
         self.lingq.lose_updates = 99

@@ -52,6 +52,8 @@ class FakeLingQ:
         self.library_stale_updates = 0  # renames the library listing will not pick up
         self.search_status = 200  # what the library listing is answered with
         self.lose_updates = 0  # how many updates to accept and then forget
+        self.locked_updates = 0  # updates to refuse as "locked" (LingQ still reading the text)
+        self.locked_reads = 0  # reads of a lesson to refuse in the same way
         self.failing = {}  # lesson title: the error LingQ reports for it
         self.error_body = b'{"detail": "no"}'
         self.reply_text = None  # when set, sent as the reply to an import instead of the usual
@@ -85,6 +87,9 @@ class FakeLingQ:
                 page = int(query.get("page", ["1"])[0])
                 start = (page - 1) * owner.page_size
                 if detail := re.fullmatch(r"/api/v3/[^/]+/lessons/(\d+)/", split.path):
+                    if owner.locked_reads > 0:
+                        owner.locked_reads -= 1
+                        return self.reply({"errorType": "locked", "isLocked": "TOKENIZE_TEXT"}, 400)
                     lesson = owner.lesson(int(detail[1]))
                     return self.reply(
                         {
@@ -125,6 +130,9 @@ class FakeLingQ:
                 owner.patches.append((lesson_id, body, self.headers.get("Authorization")))
                 if "title" in body and owner.title_update_status != 200:
                     return self.reply({}, owner.title_update_status)
+                if owner.locked_updates > 0:
+                    owner.locked_updates -= 1
+                    return self.reply({"errorType": "locked", "isLocked": "TOKENIZE_TEXT"}, 400)
                 if owner.lose_updates > 0:  # accepted, then forgotten
                     owner.lose_updates -= 1
                 else:
@@ -256,7 +264,7 @@ TWO_PER_REQUEST = "0.0001"
 
 
 def make_bulk_folder(folder, stems, language="es", layout="bulk"):
-    """Make a finished playlist folder with a small MP3/SRT pair for each stem, in order.
+    """Make a finished playlist folder with a small audio/SRT pair for each stem, in order.
 
     Video IDs are vid000, vid001... and each lesson's text says which lesson it belongs to.
     The bulk layout has the pairs together in LingQ_Bulk_Import; the episode layout has a

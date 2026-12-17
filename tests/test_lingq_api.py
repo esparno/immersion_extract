@@ -103,6 +103,60 @@ class UploadKeyTests(UploadTestCase):
         self.assertEqual(keys, [])
 
 
+class LockedReplyTests(unittest.TestCase):
+    def reply(self, status, body):
+        import io
+        from urllib import error
+
+        return lingq_api._http_error(
+            error.HTTPError("https://x", status, "no", {}, io.BytesIO(body.encode())), "the update"
+        )
+
+    def test_a_lesson_lingq_has_locked_is_told_apart_from_other_refusals(self):
+        locked = self.reply(400, '{"errorType":"locked","isLocked":"TOKENIZE_TEXT"}')
+
+        self.assertIsInstance(locked, lingq_api.LockedError)
+        self.assertIn("still working on the lesson", str(locked))
+        for status, body in (
+            (400, '{"detail": "bad"}'),
+            (400, "not json"),
+            (500, '{"errorType":"locked"}'),
+        ):
+            with self.subTest(status=status, body=body):
+                self.assertNotIsInstance(self.reply(status, body), lingq_api.LockedError)
+
+
+class LockPatienceTests(unittest.TestCase):
+    def test_waits_grow_to_thirty_seconds_and_the_total_is_limited_for_everything_it_is_shared_by(
+        self,
+    ):
+        waited = []
+        patience = lingq_api.LockPatience(seconds=100)
+        with patch.object(lingq_api, "pause", waited.append):
+            tries = 0
+            while patience.wait(tries):
+                tries += 1
+
+        self.assertEqual(waited, [2, 4, 8, 16, 30, 30])  # 90 seconds; another 30 would be over
+        self.assertEqual(patience.seconds, 10)
+
+    def test_each_wait_is_announced_with_its_length_and_the_waiting_left(self):
+        told = []
+        patience = lingq_api.LockPatience(seconds=100, notice=lambda *a: told.append(a))
+        with patch.object(lingq_api, "pause", lambda seconds: None):
+            patience.wait(0)
+            patience.wait(1)
+
+        self.assertEqual(told, [(2, 98), (4, 94)])
+
+    def test_a_patience_that_is_used_up_does_not_wait_or_say_anything(self):
+        told = []
+        patience = lingq_api.LockPatience(seconds=1, notice=lambda *a: told.append(a))
+
+        self.assertFalse(patience.wait(0))
+        self.assertEqual(told, [])
+
+
 class UploadUnitTests(unittest.TestCase):
     def test_the_streamed_body_has_the_length_it_declares(self):
         import tempfile
@@ -118,6 +172,21 @@ class UploadUnitTests(unittest.TestCase):
         parts = parse_multipart(f"multipart/form-data; boundary={body.boundary}", data)
         self.assertEqual([(n, f) for n, f, _ in parts], [("collection", None), ("files", "Ü.mp3")])
         self.assertEqual(parts[1][2], b"x" * 100_000)
+
+    def test_each_kind_of_audio_is_sent_with_its_own_content_type(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            files = [Path(directory) / name for name in ("a.mp3", "b.m4a", "c.srt")]
+            for path in files:
+                path.write_bytes(b"x")
+            body = lingq_api.MultipartBody([], files)
+            data = body.read().decode("latin-1")
+            body.close()
+
+        self.assertIn('filename="a.mp3"\r\nContent-Type: audio/mpeg', data)
+        self.assertIn('filename="b.m4a"\r\nContent-Type: audio/x-m4a', data)
+        self.assertIn('filename="c.srt"\r\nContent-Type: application/x-subrip', data)
 
     def test_replies_are_matched_by_title_when_the_count_differs(self):
         lessons = [upload.Lesson(t, Path(), Path()) for t in ("A", "B")]

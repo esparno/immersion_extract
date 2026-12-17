@@ -2,7 +2,7 @@
 
 A show is given as an Apple Podcasts link or a feed address, and its episodes are processed
 oldest first. A single episode is given as an Apple Podcasts episode link or a direct link to
-an MP3 file. Only MP3 audio is supported for now.
+an MP3 or M4A file. Only MP3 and M4A audio is supported for now.
 """
 
 from __future__ import annotations
@@ -29,6 +29,9 @@ if TYPE_CHECKING:
 NAME = "podcast"
 YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 MP3_TYPES = ("audio/mpeg", "audio/mp3", "audio/x-mpeg", "audio/mpeg3", "audio/x-mp3")
+M4A_TYPES = ("audio/x-m4a", "audio/m4a", "audio/mp4")  # audio-only MP4 is M4A
+SUPPORTED_TYPES = MP3_TYPES + M4A_TYPES
+UNSUPPORTED_MESSAGE = "its audio is {kind}; only MP3 and M4A are supported for now"
 SHORT_RATIO = 0.5  # audio under this share of the size or length the feed gives is "too short"
 SHORT_AUDIO_MESSAGE = "the audio is much shorter than the feed says"
 PREVIEW_WORDS = ("preview", "trailer", "teaser", "suscriptor", "subscriber", "premium")
@@ -60,7 +63,7 @@ def kind_of(url: str) -> str | None:
         return "apple-episode" if link.episode_id else "apple-show"
     if host in apple.HOSTS:
         return "apple-other"
-    if parts.path.lower().endswith(".mp3"):
+    if parts.path.lower().endswith((".mp3", ".m4a")):
         return "audio"
     return "other"
 
@@ -336,14 +339,15 @@ class PodcastSource:
 
     def _audio_info(self, url: str) -> dict[str, Any]:
         """A direct link to an audio file: the file's name is all we know of it."""
-        name = Path(parse.unquote(parse.urlsplit(url).path)).stem
+        url_path = parse.unquote(parse.urlsplit(url).path)
+        name = Path(url_path).stem
         return {
             "source": NAME,
             "id": short_code(_clean_audio_link(url)),
             "title": clean_title(name.replace("_", " "), "Episode"),
             "webpage_url": url,
             "audio_url": url,
-            "audio_type": "audio/mpeg",
+            "audio_type": "audio/x-m4a" if url_path.lower().endswith(".m4a") else "audio/mpeg",
             "audio_size": None,
             "duration": None,
             "published": None,
@@ -360,6 +364,9 @@ class PodcastSource:
             return short_code(_clean_audio_link(url))
         return None
 
+    def audio_suffix(self, info: dict[str, Any]) -> str:
+        return ".m4a" if str(info.get("audio_type") or "").lower() in M4A_TYPES else ".mp3"
+
     def notices(self, info: dict[str, Any], options: Options) -> list[str]:
         messages = []
         title = str(info.get("title") or "").casefold()
@@ -369,8 +376,8 @@ class PodcastSource:
 
     def skip_reason(self, info: dict[str, Any], options: Options) -> str | None:
         kind = info.get("audio_type")
-        if kind and kind.lower() not in MP3_TYPES:
-            return f"its audio is {kind}; only MP3 is supported for now"
+        if kind and kind.lower() not in SUPPORTED_TYPES:
+            return UNSUPPORTED_MESSAGE.format(kind=kind)
         if reason := _too_big(info.get("audio_size")):
             return reason
         return None  # the language is checked once for the whole show (check_show_language)
@@ -384,8 +391,8 @@ class PodcastSource:
         def check(served: int | None, content_type: str) -> None:
             """Refuse before any audio comes in: not audio, too big for LingQ, or too short."""
             kind = content_type.split(";")[0].strip().lower()
-            if kind.startswith("audio/") and kind not in MP3_TYPES:
-                raise SkipEpisode(f"its audio is {kind}; only MP3 is supported for now")
+            if kind.startswith("audio/") and kind not in SUPPORTED_TYPES:
+                raise SkipEpisode(UNSUPPORTED_MESSAGE.format(kind=kind))
             if reason := _too_big(served or declared):
                 raise SkipEpisode(reason)
             if (

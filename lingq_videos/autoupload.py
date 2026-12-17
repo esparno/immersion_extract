@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import lingq_api, upload, youtube
 from .errors import WorkflowError
-from .files import EXTRAS_FOLDER, REPORT_FILE, read_saved_json
+from .files import AUDIO_SUFFIXES, EXTRAS_FOLDER, REPORT_FILE, read_saved_json
 from .lingq_api import CourseLesson
 from .settings import Options
 from .upload import DEFAULT_REQUEST_MB, MIB, Lesson, Target
@@ -208,8 +208,11 @@ def video_folder_lesson(folder: Path) -> Lesson | None:
     stem = report.get("filename_stem")
     if report.get("status") != "complete" or not stem:
         return None
-    audio, subtitles = folder / f"{stem}.mp3", folder / f"{stem}.srt"
-    if not (audio.is_file() and subtitles.is_file()):
+    audio = next(
+        (folder / f"{stem}{s}" for s in AUDIO_SUFFIXES if (folder / f"{stem}{s}").is_file()), None
+    )
+    subtitles = folder / f"{stem}.srt"
+    if not (audio and subtitles.is_file()):
         return None
     url = str(report.get("url") or "")
     return Lesson(str(stem), audio, subtitles, upload.watch_url(url), upload.web_link(url))

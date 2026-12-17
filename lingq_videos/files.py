@@ -13,6 +13,7 @@ from .errors import WorkflowError
 
 
 MIB = 1024 * 1024
+AUDIO_SUFFIXES = (".mp3", ".m4a")  # the audio files an episode can have
 MAX_AUDIO_BYTES = 200 * MIB  # LingQ's import page refuses audio files larger than this
 MAX_NAME_LENGTH = 88  # longest folder name made from a title (episode file names are shorter)
 UNTITLED_VIDEO = "Untitled Video"
@@ -77,7 +78,7 @@ def read_saved_json(path: Path) -> dict[str, Any]:
 
 
 def episode_dirs(folder: Path, layout: str, stem: str) -> tuple[Path, Path]:
-    """Where an episode's MP3/SRT go, and where its other files (such as its report) are kept."""
+    """Where an episode's audio and SRT go, and where its other files (like the report) go."""
     if layout == "bulk":
         return folder / BULK_FOLDER, folder / EXTRAS_FOLDER / stem
     return folder / stem, folder / stem / EXTRAS_FOLDER

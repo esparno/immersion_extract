@@ -2,12 +2,13 @@
 
 import json
 import unittest
+from pathlib import Path
 
 from fake_lingq import COURSE_ID, UploadTestCase
 from fake_podcast import FakePodcastHost, episode
 from helpers import ROOT  # noqa: F401  (makes lingq_videos importable)
 
-from lingq_videos import podcast, upload
+from lingq_videos import lingq_api, podcast, upload
 
 APPLE_SHOW = "https://podcasts.apple.com/us/podcast/mi-podcast/id647849954"
 OLDEST_FIRST = ["/audio/ep1.mp3", "/audio/ep2.mp3", "/audio/ep3.mp3"]
@@ -291,15 +292,17 @@ class LeftOutTests(PodcastRunTestCase):
 
         self.assertEqual(self.stems(), ["Episodio 2"])
 
-    def test_an_episode_that_is_not_mp3_is_left_out_without_asking_for_its_audio(self):
+    def test_an_episode_that_is_not_mp3_or_m4a_is_left_out_without_asking_for_its_audio(self):
         self.host.add_feed(
-            [episode(3), episode(2, type="audio/mp4"), episode(1)], title="Mi Podcast"
+            [episode(3), episode(2, type="audio/wav"), episode(1)], title="Mi Podcast"
         )
 
         result = self.run_script("--pl", self.feed)
 
         self.assertEqual(self.stems(), ["Episodio 1", "Episodio 3"])
-        self.assertIn("SKIPPED: its audio is audio/mp4; only MP3 is supported", result.stdout)
+        self.assertIn(
+            "SKIPPED: its audio is audio/wav; only MP3 and M4A are supported", result.stdout
+        )
         self.assertNotIn("/audio/ep2.mp3", self.audio_requests())
 
     def test_an_episode_over_lingqs_size_limit_is_left_out_without_asking_for_its_audio(self):
@@ -397,6 +400,110 @@ class LanguageRunTests(PodcastRunTestCase):
         self.run_script("--pl", self.english, "-l", "en")
 
         self.assertEqual(self.stems(), ["Episodio 1", "Episodio 2"])
+
+
+class M4ARunTests(PodcastRunTestCase):
+    """M4A episodes are kept as M4A: nothing is converted."""
+
+    def setUp(self):
+        super().setUp()
+        self.host.add_feed(
+            [
+                episode(3),
+                episode(2, audio="/audio/ep2.m4a", type="audio/x-m4a"),
+                episode(1, audio="/audio/ep1.m4a", type="audio/mp4"),
+            ],
+            title="Mi Podcast",
+        )
+
+    def bulk(self):
+        return self.show_folder() / "LingQ_Bulk_Import"
+
+    def test_m4a_episodes_are_delivered_as_m4a_beside_their_srt(self):
+        self.run_script("--pl", self.feed)
+
+        self.assertEqual(
+            sorted(p.name for p in self.bulk().iterdir()),
+            [
+                "Episodio 1.m4a",
+                "Episodio 1.srt",
+                "Episodio 2.m4a",
+                "Episodio 2.srt",
+                "Episodio 3.mp3",
+                "Episodio 3.srt",
+            ],
+        )
+        self.assertEqual((self.bulk() / "Episodio 2.m4a").read_bytes(), b"FAKE MP3 /audio/ep2.m4a")
+        self.assertEqual(self.calls("ffmpeg"), [])  # nothing was converted
+
+    def test_macwhisper_is_given_the_m4a_file(self):
+        self.run_script("--pl", self.feed)
+
+        audio = [c[c.index("transcribe") + 1] for c in self.calls("mw")]
+        self.assertEqual(sorted(Path(a).suffix for a in audio), [".m4a", ".m4a", ".mp3"])
+
+    def test_a_rerun_skips_m4a_episodes_without_fetching_them_again(self):
+        self.run_script("--pl", self.feed)
+        asked = len(self.audio_requests())
+
+        result = self.run_script("--pl", self.feed)
+
+        self.assertEqual(self.skipped(result), 3)
+        self.assertEqual(len(self.audio_requests()), asked)
+
+    def test_m4a_episodes_are_uploaded_with_their_srt_in_order(self):
+        self.run_script("--pl", self.feed, "--upload")
+
+        sent = [name for r in self.lingq.requests for name, _ in r["files"]]
+        self.assertEqual(
+            sent,
+            [
+                "Episodio 1.m4a",
+                "Episodio 1.srt",
+                "Episodio 2.m4a",
+                "Episodio 2.srt",
+                "Episodio 3.mp3",
+                "Episodio 3.srt",
+            ],
+        )
+        self.assertEqual(
+            sorted(self.lingq.titles(COURSE_ID)), ["Episodio 1", "Episodio 2", "Episodio 3"]
+        )
+
+    def test_episodes_with_the_same_title_keep_their_m4a_when_told_apart_by_date(self):
+        self.host.add_feed(
+            [
+                episode(2, title="Igual", audio="/audio/a.m4a", type="audio/x-m4a"),
+                episode(1, title="Igual", audio="/audio/b.m4a", type="audio/x-m4a"),
+            ],
+            title="Mi Podcast",
+        )
+
+        self.run_script("--pl", self.feed)
+
+        self.assertEqual(
+            sorted(p.name for p in self.bulk().glob("*.m4a")),
+            ["Igual [2024-01-02].m4a", "Igual.m4a"],  # the older keeps the plain title,
+        )
+
+    def test_a_direct_m4a_link_in_the_list_makes_an_m4a_in_its_folder_and_uploads_it(self):
+        urls = self.root / "urls.txt"
+        urls.write_text(f"{self.host.url}/audio/Solo_Audio.m4a\n")
+
+        self.run_script(urls, "--upload", "--course-name", "Mi Curso")
+
+        (folder,) = self.folders_of_list()
+        self.assertEqual(
+            [name for r in self.lingq.requests for name, _ in r["files"]],
+            ["Solo Audio.m4a", "Solo Audio.srt"],
+        )
+        self.assertEqual(
+            sorted(p.suffix for p in folder.iterdir() if p.suffix != ".txt" and p.is_file()),
+            [".m4a", ".srt"],
+        )
+
+    def folders_of_list(self):
+        return sorted(self.out.glob("*__*"))
 
 
 class FeedRunTests(PodcastRunTestCase):
@@ -675,6 +782,36 @@ class UploadRunTests(PodcastRunTestCase):
         )
         self.assertEqual({tuple(body) for _, body, _ in self.lingq.patches}, {("originalUrl",)})
         self.assertIn("Added source links to 3 lessons.", result.stdout)
+
+    def test_lessons_lingq_is_still_reading_get_their_source_link_once_it_is_ready(self):
+        self.lingq.locked_updates = 10  # "locked" for a good while: LingQ reads each lesson's text
+
+        result = self.run_script("--pl", self.feed, "--upload")
+
+        self.assertNotIn("LINK NOT ADDED", result.stdout)
+        self.assertEqual({x.get("source") is not None for x in self.lingq.lessons}, {True})
+
+    def test_a_lesson_locked_when_it_is_checked_still_gets_its_source_link(self):
+        self.lingq.locked_reads = 6  # LingQ accepts the link, then won't show the lesson yet
+
+        result = self.run_script("--pl", self.feed, "--upload")
+
+        self.assertNotIn("LINK NOT ADDED", result.stdout)
+        self.assertIn("LingQ is still working on a lesson; trying again", result.stdout)
+        self.assertEqual({x.get("source") is not None for x in self.lingq.lessons}, {True})
+
+    def test_lessons_that_never_unlock_are_each_reported_when_the_waiting_is_used_up(self):
+        self.lingq.locked_updates = 10_000
+
+        result = self.run_script("--pl", self.feed, "--upload", expect=1)
+
+        self.assertEqual(result.stdout.count("LINK NOT ADDED"), 3)
+        self.assertIn("still working on the lesson", result.stdout)
+        self.assertIn("LingQ is still working on a lesson; trying again in 2 s", result.stdout)
+        self.assertIn("(0 s of waiting left)", result.stdout)  # it waited until it was used up
+        self.assertNotIn("not tried", result.stdout)
+        # The first lesson used up all the waiting; each of the others was still tried once.
+        self.assertEqual(len(self.lingq.patches), len(lingq_api.LOCK_WAITS) + 8 + 1 + 2)
 
     def test_the_lessons_found_in_the_folder_carry_the_page_as_their_source(self):
         self.run_script("--pl", self.feed)

@@ -66,6 +66,7 @@ class KindOfTests(unittest.TestCase):
             ("https://podcasts.apple.com/us/browse", "apple-other"),
             ("https://example.org/ep/12.mp3", "audio"),
             ("https://example.org/ep/12.MP3?token=1", "audio"),
+            ("https://example.org/ep/12.m4a", "audio"),
             # anything else is a feed (as a show) or an episode's audio (as an episode)
             ("https://charlashispanas.com/feed/podcast/", "other"),
             ("https://feeds.megaphone.fm/perseguidos", "other"),
@@ -365,6 +366,12 @@ class EpisodeIdTests(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertIsNone(podcast.PODCAST.episode_id(url))
 
+    def test_a_direct_m4a_link_is_described_as_m4a(self):
+        info = podcast.PODCAST.get_info("https://example.org/ep/Mi_Episodio.m4a", options())
+
+        self.assertEqual(info["audio_type"], "audio/x-m4a")
+        self.assertEqual(info["title"], "Mi Episodio")
+
     def test_the_module_function_finds_ids_for_every_source(self):
         self.assertEqual(sources.episode_id("https://youtu.be/abc_1"), "abc_1")
         self.assertEqual(sources.episode_id(APPLE_EPISODE), "1000806903095")
@@ -396,13 +403,39 @@ class DownloadAudioTests(HostTestCase):
 
         self.assertEqual(path.read_bytes(), b"FAKE MP3 /audio/ep1.mp3")
 
-    def test_an_unknown_type_is_tried_but_a_type_that_is_not_mp3_is_left_out(self):
+    def test_an_unknown_type_is_tried_but_a_type_that_is_not_mp3_or_m4a_is_left_out(self):
         self.assertTrue(self.download(audio_type=None).is_file())
         self.assertIsNone(podcast.PODCAST.skip_reason(self.info(audio_type=None), options()))
-        for kind in ("audio/mp4", "audio/x-m4a", "audio/wav", "video/mp4"):
+        for kind in ("audio/wav", "audio/ogg", "audio/aac", "video/mp4", "video/x-mp4"):
             with self.subTest(kind=kind):
                 reason = podcast.PODCAST.skip_reason(self.info(audio_type=kind), options())
-                self.assertIn("only MP3", reason)
+                self.assertIn("only MP3 and M4A", reason)
+
+    def test_mp3_and_m4a_are_both_accepted_whatever_the_feed_calls_them(self):
+        for kind in ("audio/mpeg", "audio/MP3", "audio/x-m4a", "audio/m4a", "audio/mp4"):
+            with self.subTest(kind=kind):
+                self.assertIsNone(
+                    podcast.PODCAST.skip_reason(self.info(audio_type=kind), options())
+                )
+
+    def test_the_file_gets_the_extension_of_its_type(self):
+        for kind, suffix in (
+            ("audio/mpeg", ".mp3"),
+            (None, ".mp3"),
+            ("audio/x-m4a", ".m4a"),
+            ("audio/m4a", ".m4a"),
+            ("AUDIO/MP4", ".m4a"),
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual(podcast.PODCAST.audio_suffix(self.info(audio_type=kind)), suffix)
+        self.assertEqual(sources.YOUTUBE.audio_suffix({"id": "x"}), ".mp3")
+
+    def test_a_server_announcing_another_audio_type_is_left_out_before_the_audio_comes(self):
+        self.host.audio_types["/audio/ep1.mp3"] = "audio/ogg"
+
+        with self.assertRaisesRegex(SkipEpisode, "only MP3 and M4A"):
+            self.download()
+        self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_a_download_that_needs_a_login_is_left_out_with_that_reason(self):
         self.host.audio_status["/audio/ep1.mp3"] = 403

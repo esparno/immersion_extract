@@ -25,7 +25,7 @@ def build_upload_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Upload the MP3/SRT pairs of a finished playlist or batch folder to LingQ "
+        description="Upload the audio/SRT pairs of a finished playlist or batch folder to LingQ "
         "as the lessons of a course,\neach with its YouTube video or source link. "
         "Lessons already in the course are skipped, so it is safe to run again.\n\n"
         "The API key comes from the LINGQ_API_KEY "

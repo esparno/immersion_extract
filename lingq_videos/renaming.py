@@ -12,11 +12,11 @@ import json
 from pathlib import Path
 
 from .errors import WorkflowError
-from .files import REPORT_FILE, episode_dirs, read_saved_json, write_json
+from .files import AUDIO_SUFFIXES, REPORT_FILE, episode_dirs, read_saved_json, write_json
 from .names import plan_names, tagged_name
 
 PENDING_FILE = "pending_names.json"
-MEDIA_SUFFIXES = (".mp3", ".srt")
+MEDIA_SUFFIXES = (*AUDIO_SUFFIXES, ".srt")
 
 
 def load_pending(path: Path) -> dict[str, str | None]:
