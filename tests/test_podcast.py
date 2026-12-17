@@ -510,17 +510,10 @@ class CaptionsAndNoticesTests(unittest.TestCase):
 
 
 class LanguageTests(unittest.TestCase):
-    def test_an_episode_in_another_language_is_left_out_unless_asked_for(self):
-        info = {"language": "en-US"}
-
-        self.assertIn('not "es"', podcast.PODCAST.skip_reason(info, options()))
-        self.assertIn("--any-language", podcast.PODCAST.skip_reason(info, options()))
-        self.assertIsNone(podcast.PODCAST.skip_reason(info, options(any_language=True)))
-
     def test_the_same_language_in_another_region_or_an_unknown_language_is_fine(self):
-        for info in ({"language": "es-MX"}, {"language": "ES"}, {"language": None}, {}):
-            with self.subTest(info):
-                self.assertIsNone(podcast.PODCAST.skip_reason(info, options()))
+        for written in ("es-MX", "ES", None, ""):
+            with self.subTest(written):
+                podcast.check_show_language(written, options())
 
     def test_a_language_that_is_not_a_clear_code_counts_as_unknown(self):
         for written in (
@@ -534,13 +527,12 @@ class LanguageTests(unittest.TestCase):
             "-",
         ):
             with self.subTest(written):
-                self.assertIsNone(podcast.PODCAST.skip_reason({"language": written}, options()))
                 podcast.check_show_language(written, options())
 
     def test_a_clear_code_in_another_language_still_counts_whatever_its_spelling(self):
         for written in ("en", "EN-us", "en_GB", "zh-Hans-CN"):
-            with self.subTest(written):
-                self.assertIn("not", podcast.PODCAST.skip_reason({"language": written}, options()))
+            with self.subTest(written), self.assertRaisesRegex(WorkflowError, "--any-language"):
+                podcast.check_show_language(written, options())
 
     def test_processing_anyway_gives_a_warning(self):
         (message,) = podcast.PODCAST.notices({"language": "en"}, options(any_language=True))

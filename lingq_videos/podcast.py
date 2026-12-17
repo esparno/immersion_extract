@@ -351,9 +351,7 @@ class PodcastSource:
             return f"its audio is {kind}; only MP3 is supported for now"
         if reason := _too_big(info.get("audio_size")):
             return reason
-        if not options.any_language and (mismatch := _wrong_language(info, options.profile)):
-            return f"it {mismatch} (--any-language processes it anyway)"
-        return None
+        return None  # the language is checked once for the whole show (check_show_language)
 
     def download_audio(
         self, url: str, info: dict[str, Any], folder: Path, filename: str, options: Options
