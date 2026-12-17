@@ -34,6 +34,8 @@ DEFAULT_URLS_LAYOUT = "episode"
 # When to run MacWhisper, and which transcript becomes the episode's SRT.
 MACWHISPER_MODES = ("always", "no_manual", "missing_any", "never")
 DEFAULT_MACWHISPER = "no_manual"
+# A podcast never has automatic captions, so "unless it has both kinds" would always mean "always".
+PODCAST_MACWHISPER_MODES = tuple(mode for mode in MACWHISPER_MODES if mode != "missing_any")
 TRANSCRIPT_SOURCES = ("manual", "macwhisper", "auto")
 DEFAULT_PRIORITY = ("manual", "macwhisper", "auto")
 CONFIG_KEYS = {
@@ -174,10 +176,10 @@ def source_choices(
     for section in SOURCE_SECTIONS:
         name = section.removeprefix("sources.")
         own = settings.sources.get(name, SourceSettings())
-        choices[name] = SourceChoices(
-            macwhisper=macwhisper or own.macwhisper or settings.macwhisper,
-            priority=priority or own.priority or settings.priority,
-        )
+        mode = macwhisper or own.macwhisper or settings.macwhisper
+        if name == "podcast" and mode not in PODCAST_MACWHISPER_MODES:
+            mode = DEFAULT_MACWHISPER  # missing_any, given for every source, means this here
+        choices[name] = SourceChoices(mode, priority or own.priority or settings.priority)
     return choices
 
 
@@ -242,6 +244,11 @@ def parse_priority(value: str | None) -> tuple[str, ...]:
     return names
 
 
+def _modes_for(section: str) -> tuple[str, ...]:
+    """The macwhisper values a [sources.*] section accepts."""
+    return PODCAST_MACWHISPER_MODES if section == "sources.podcast" else MACWHISPER_MODES
+
+
 def _source_settings(sections: dict[str, dict[str, str]]) -> dict[str, SourceSettings]:
     """Read the [sources.youtube] and [sources.podcast] sections."""
     found = {}
@@ -250,7 +257,7 @@ def _source_settings(sections: dict[str, dict[str, str]]) -> dict[str, SourceSet
             continue  # a section with every setting commented out
         found[section.removeprefix("sources.")] = SourceSettings(
             macwhisper=(
-                _choice(values, "macwhisper", MACWHISPER_MODES, "")
+                _choice(values, "macwhisper", _modes_for(section), "")
                 if "macwhisper" in values
                 else None
             ),

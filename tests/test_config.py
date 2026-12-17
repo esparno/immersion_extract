@@ -80,6 +80,7 @@ class ConfigFileTests(unittest.TestCase):
             "[sources.youtube]\nmacwhisper = sometimes\n",
             "[sources.podcast]\npriority = manual, manual\n",
             "[sources.podcast]\nepisode_list = both\n",
+            "[sources.podcast]\nmacwhisper = missing_any\n",  # podcasts have no automatic captions
             "[sources.podcast]\nmacwhisper =\n",
             "[sources.podcast]\nlanguage = es\n",
             "[sources.spotify]\nmacwhisper = never\n",
@@ -99,6 +100,21 @@ class ConfigFileTests(unittest.TestCase):
         flagged = settings.source_choices(loaded, "never", ("macwhisper",))
         self.assertEqual(flagged["youtube"], settings.SourceChoices("never", ("macwhisper",)))
         self.assertEqual(flagged["podcast"], settings.SourceChoices("never", ("macwhisper",)))
+
+    def test_youtube_may_use_missing_any_and_a_podcast_uses_no_manual_in_its_place(self):
+        self.assertEqual(
+            self.load("[sources.youtube]\nmacwhisper = missing_any\n")
+            .sources["youtube"]
+            .macwhisper,
+            "missing_any",
+        )
+        loaded = self.load("[transcription]\nmacwhisper = missing_any\n")
+
+        choices = settings.source_choices(loaded, None, None)
+        self.assertEqual(choices["youtube"].macwhisper, "missing_any")
+        self.assertEqual(choices["podcast"].macwhisper, "no_manual")
+        flagged = settings.source_choices(settings.load_settings(self.config), "missing_any", None)
+        self.assertEqual(flagged["podcast"].macwhisper, "no_manual")
 
     def test_options_use_the_choices_of_the_episodes_source(self):
         base = settings.Options("es", [], False, None, "no_manual", ("manual",), "srt", "bulk")

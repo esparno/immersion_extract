@@ -201,6 +201,12 @@ class SourceSettingsTests(FeedWithTranscripts):
 
         self.assertEqual(len(self.calls("mw")), 3)
 
+    def test_missing_any_runs_a_podcast_as_no_manual(self):
+        self.run_in_spanish("--pl", self.feed, "--macwhisper", "missing_any")
+
+        self.assertEqual(self.reports()["Episodio 1"]["macwhisper_setting"], "no_manual")
+        self.assertEqual(len(self.calls("mw")), 1)  # only the episode with no transcript
+
     def test_priority_is_checked(self):
         result = self.run_in_spanish("--pl", self.feed, "--priority", "manual,magic", expect=2)
 

@@ -135,7 +135,8 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         choices=MACWHISPER_MODES,
         help="When to transcribe with MacWhisper: always = every video; no_manual = when "
         "YouTube has no manual captions; missing_any = unless it has both manual and "
-        "automatic captions; never. Applies to every source in the run (default: the "
+        "automatic captions (YouTube only: podcasts use no_manual instead); never. "
+        "Applies to every source in the run (default: the "
         f"source's setting in {CONFIG_FILENAME}, else the [transcription] setting, else "
         f"{DEFAULT_MACWHISPER})",
     )
