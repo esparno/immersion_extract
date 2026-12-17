@@ -66,21 +66,22 @@ class KindOfTests(unittest.TestCase):
             ("https://podcasts.apple.com/us/browse", "apple-other"),
             ("https://example.org/ep/12.mp3", "audio"),
             ("https://example.org/ep/12.MP3?token=1", "audio"),
-            ("https://charlashispanas.com/feed/podcast/", "feed"),
-            ("https://feeds.ivoox.com/feed_fg_f13737_filtro_1.xml", "feed"),
-            ("https://www.omnycontent.com/d/playlist/x/podcast.rss", "feed"),
-            ("http://127.0.0.1:8000/anything/rss", "feed"),
+            # anything else is a feed (as a show) or an episode's audio (as an episode)
+            ("https://charlashispanas.com/feed/podcast/", "other"),
+            ("https://feeds.megaphone.fm/perseguidos", "other"),
+            ("https://example.com/show", "other"),
+            ("https://traffic.example.com/redirect/abc123?token=1", "other"),
+            ("http://127.0.0.1:8000/anything", "other"),
         ):
             with self.subTest(url=url):
                 self.assertEqual(podcast.kind_of(url), kind)
 
-    def test_youtube_and_unknown_links_are_not_podcast_links(self):
+    def test_youtube_links_and_things_that_are_not_web_addresses_are_not_podcast_links(self):
         for url in (
             "https://www.youtube.com/watch?v=abc",
             "https://youtu.be/abc",
             "https://music.youtube.com/watch?v=abc",
             "https://www.youtube.com/feeds/videos.xml?channel_id=UC1",
-            "https://example.com/pl",
             "ftp://example.org/feed.xml",
             "not a link",
             "",
@@ -94,15 +95,13 @@ class SourceForTests(unittest.TestCase):
         self.assertIs(sources.source_for(APPLE_EPISODE), podcast.PODCAST)
         self.assertIs(sources.source_for("https://example.org/feed.xml"), podcast.PODCAST)
         self.assertIs(sources.source_for("https://youtu.be/abc"), sources.YOUTUBE)
-        self.assertIs(sources.source_for("https://example.com/pl"), sources.YOUTUBE)
+        self.assertIs(sources.source_for("https://example.com/pl"), podcast.PODCAST)
 
     def test_an_episode_remembers_its_source_even_when_its_link_is_a_web_page(self):
         info = {"source": "podcast", "webpage_url": "https://example.org/episodes/12"}
 
         self.assertIs(sources.source_for_info(info, info["webpage_url"]), podcast.PODCAST)
-        self.assertIs(
-            sources.source_for_info({"id": "x"}, "https://example.org/12"), sources.YOUTUBE
-        )
+        self.assertIs(sources.source_for_info({"id": "x"}, "https://youtu.be/abc"), sources.YOUTUBE)
 
     def test_the_podcast_source_provides_everything_the_program_asks_of_a_source(self):
         self.assertIsInstance(podcast.PODCAST, sources.Source)
@@ -339,7 +338,7 @@ class GetInfoTests(HostTestCase):
             podcast.PODCAST.get_info(APPLE_EPISODE, options())
 
     def test_other_links_are_not_podcast_episodes(self):
-        for url in ("https://example.org/feed.xml", "https://youtu.be/abc", APPLE_SHOW):
+        for url in ("https://youtu.be/abc", APPLE_SHOW):
             with (
                 self.subTest(url=url),
                 self.assertRaisesRegex(WorkflowError, "not a podcast episode"),
@@ -355,8 +354,14 @@ class EpisodeIdTests(unittest.TestCase):
             podcast.short_code("https://example.org/a.mp3"),
         )
 
+    def test_any_other_web_address_has_a_code_made_from_it(self):
+        self.assertEqual(
+            podcast.PODCAST.episode_id("https://example.org/ep?id=7&utm_source=x"),
+            podcast.short_code("https://example.org/ep?id=7"),
+        )
+
     def test_other_links_have_none(self):
-        for url in (APPLE_SHOW, "https://example.org/feed.xml", "https://youtu.be/abc"):
+        for url in (APPLE_SHOW, "https://youtu.be/abc"):
             with self.subTest(url=url):
                 self.assertIsNone(podcast.PODCAST.episode_id(url))
 
@@ -405,6 +410,14 @@ class DownloadAudioTests(HostTestCase):
         with self.assertRaisesRegex(SkipEpisode, "needs a login"):
             self.download()
         self.assertFalse((self.folder / "a.mp3").exists())
+
+    def test_a_web_page_or_a_feed_is_not_audio(self):
+        self.host.add_feed([episode(1)], path="/page")
+
+        with self.assertRaisesRegex(WorkflowError, "not an audio file") as caught:
+            self.download(audio_url=f"{self.host.url}/page")
+        self.assertNotIsInstance(caught.exception, SkipEpisode)
+        self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_other_http_errors_are_still_failures(self):
         self.host.audio_status["/audio/ep1.mp3"] = 404

@@ -75,15 +75,16 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         type=Path,
         default=None,
         help=f"A text file with one episode link per line: YouTube videos, Apple Podcasts "
-        f"episodes or direct MP3 links, mixed if you like (default: {URLS_FILE} beside this "
-        "script). Not used with --playlist",
+        "episodes or links to audio files (any other address), mixed if you like "
+        f"(default: {URLS_FILE} beside this script). Not used with --playlist",
     )
     what.add_argument(
         "--playlist",
         "--pl",
         metavar="YOUTUBE_PLAYLIST_URL",
         help="Process every episode of this show instead of a URL file: a YouTube playlist, "
-        "an Apple Podcasts show link, or a podcast feed address",
+        "an Apple Podcasts show link, or a podcast feed address (any other address is read "
+        "as a feed)",
     )
     what.add_argument(
         "-n",

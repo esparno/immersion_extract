@@ -1,6 +1,6 @@
 # Copy this file to episode_urls.txt (in the same folder) and add your episodes.
 # One link per line. Blank lines and lines starting with # are ignored.
-# YouTube videos, Apple Podcasts episodes and direct links to MP3 files can be mixed.
+# YouTube videos, Apple Podcasts episodes and direct links to audio files (any other address) can be mixed.
 #
 # https://www.youtube.com/watch?v=VIDEO_ID_1
 # https://podcasts.apple.com/us/podcast/show-name/id123456789?i=1000123456789

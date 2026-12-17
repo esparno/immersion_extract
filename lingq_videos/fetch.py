@@ -51,13 +51,15 @@ def get_json(url: str, timeout: float = TIMEOUT_SECONDS) -> Any:
         raise WorkflowError(f"{url} did not answer with JSON") from exc
 
 
-def download(url: str, destination: Path, check: Callable[[int | None], None] | None = None) -> int:
+def download(
+    url: str, destination: Path, check: Callable[[int | None, str], None] | None = None
+) -> int:
     """Save a web address to a file, following redirects. Returns the size in bytes.
 
     The file is written under another name and renamed when complete, so an interrupted
     download never leaves a file that looks finished. `check` is given the size the server
-    announces (None if it doesn't) before any audio is read, and can refuse the download by
-    raising an error.
+    announces (None if it doesn't) and its kind of content, before any audio is read, and can
+    refuse the download by raising an error.
     """
     partial = destination.with_name(destination.name + ".part")
     size = 0
@@ -65,7 +67,10 @@ def download(url: str, destination: Path, check: Callable[[int | None], None] | 
         with _open(url, AUDIO_TIMEOUT_SECONDS) as response, partial.open("wb") as handle:
             if check:
                 announced = response.headers.get("Content-Length", "")
-                check(int(announced) if announced.isdigit() else None)
+                check(
+                    int(announced) if announced.isdigit() else None,
+                    response.headers.get("Content-Type", ""),
+                )
             while chunk := response.read(CHUNK_BYTES):
                 handle.write(chunk)
                 size += len(chunk)

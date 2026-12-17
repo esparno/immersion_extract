@@ -380,7 +380,7 @@ class BulkBatchProblemTests(SingleVideoTestCase):
 
     def test_links_without_a_recognizable_id_are_never_skipped_by_a_limit(self):
         urls = self.root / "urls.txt"
-        urls.write_text("https://example.com/watch/a-video\n")
+        urls.write_text("https://www.youtube.com/watch/a-video\n")
 
         self.run_script(urls, "--limit", "1")
         self.run_script(urls, "--limit", "1")

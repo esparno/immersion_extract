@@ -27,8 +27,7 @@ if TYPE_CHECKING:
 
 NAME = "podcast"
 YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
-FEED_HINTS = ("rss", "feed", ".xml", "podcast")  # words that mark an address as a feed
-MP3_TYPES = ("audio/mpeg", "audio/mp3")
+MP3_TYPES = ("audio/mpeg", "audio/mp3", "audio/x-mpeg", "audio/mpeg3", "audio/x-mp3")
 PREVIEW_RATIO = 0.5  # audio under this share of the size or length the feed gives is a preview
 PREVIEW_MESSAGE = "the audio is much shorter than the feed says (a preview?)"
 PREVIEW_WORDS = ("preview", "trailer", "teaser", "suscriptor", "subscriber", "premium")
@@ -46,10 +45,11 @@ def _is_youtube(host: str) -> bool:
 
 
 def kind_of(url: str) -> str | None:
-    """What a podcast link is: "apple-show", "apple-episode", "apple-other", "audio" or "feed".
+    """What a link is: "apple-show", "apple-episode", "apple-other", "audio" or "other".
 
-    None means it isn't a podcast link (an address that doesn't look like one is left to
-    YouTube, as every address was before podcasts were supported).
+    None means a YouTube link (or something that isn't a web address). Any other address is a
+    podcast one: "audio" if it ends in .mp3, else "other", which is a feed when given as a show
+    (--playlist) and a link to an episode's audio when given as an episode (a URL list).
     """
     parts = parse.urlsplit(url.strip())
     host = (parts.hostname or "").lower()
@@ -61,9 +61,7 @@ def kind_of(url: str) -> str | None:
         return "apple-other"
     if parts.path.lower().endswith(".mp3"):
         return "audio"
-    if any(hint in (parts.path + "?" + parts.query).lower() for hint in FEED_HINTS):
-        return "feed"
-    return None
+    return "other"
 
 
 def _utc(moment: datetime | None) -> datetime | None:
@@ -208,7 +206,7 @@ class PodcastSource:
 
     def list_show(self, url: str, options: Options) -> Show:
         kind = kind_of(url)
-        if kind == "feed":
+        if kind == "other":
             feed = self._read_feed(url)
             check_show_language(feed.language, options)
             show = self._entries(_oldest_first([_feed_info(e, feed) for e in feed.episodes]))
@@ -261,7 +259,7 @@ class PodcastSource:
         kind = kind_of(url)
         if kind == "apple-episode":
             return self._apple_episode_info(url)
-        if kind == "audio":
+        if kind in ("audio", "other"):
             return self._audio_info(url)
         raise WorkflowError(f"That link is not a podcast episode: {url}")
 
@@ -319,7 +317,7 @@ class PodcastSource:
         kind = kind_of(url)
         if kind == "apple-episode":
             return apple.parse_link(url).episode_id
-        if kind == "audio":
+        if kind in ("audio", "other"):
             return short_code(_clean_audio_link(url))
         return None
 
@@ -348,8 +346,16 @@ class PodcastSource:
         audio_url = info["audio_url"]
         declared = info.get("audio_size")
 
-        def check(served: int | None) -> None:
-            """Refuse before any audio comes in: too big for LingQ, or a preview."""
+        def check(served: int | None, content_type: str) -> None:
+            """Refuse before any audio comes in: not audio, too big for LingQ, or a preview."""
+            kind = content_type.split(";")[0].strip().lower()
+            if kind.startswith("text/") or any(x in kind for x in ("xml", "json", "html")):
+                raise WorkflowError(
+                    "this address is a web page or a feed, not an audio file "
+                    "(for a whole show, use --playlist)"
+                )
+            if kind.startswith("audio/") and kind not in MP3_TYPES:
+                raise SkipEpisode(f"its audio is {kind}; only MP3 is supported for now")
             if reason := _too_big(served or declared):
                 raise SkipEpisode(reason)
             if served and declared and served < declared * PREVIEW_RATIO:

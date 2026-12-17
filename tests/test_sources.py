@@ -19,15 +19,15 @@ def options():
 
 
 class SourceForTests(unittest.TestCase):
-    def test_every_link_belongs_to_the_youtube_source_for_now(self):
+    def test_youtube_links_belong_to_the_youtube_source_and_other_web_addresses_do_not(self):
         for url in (
             "https://www.youtube.com/watch?v=abc123",
             "https://youtu.be/abc123",
             "https://www.youtube.com/playlist?list=PL123",
-            "https://example.com/anything",
         ):
             with self.subTest(url=url):
                 self.assertIs(sources.source_for(url), sources.YOUTUBE)
+        self.assertIsNot(sources.source_for("https://example.com/anything"), sources.YOUTUBE)
 
     def test_the_youtube_source_provides_everything_the_program_asks_of_a_source(self):
         self.assertIsInstance(sources.YOUTUBE, sources.Source)

@@ -120,7 +120,7 @@ Replace `PLAYLIST_ID` with a real playlist ID. The script processes accessible, 
 
 ### Process a podcast show
 
-Give `--playlist` a show's Apple Podcasts link or its feed address:
+Give `--playlist` a show's Apple Podcasts link or its feed address. Any address that isn't a YouTube or Apple Podcasts one is read as a feed:
 
 ```bash
 immersion-extract --playlist 'https://podcasts.apple.com/us/podcast/radio-ambulante/id527614348' -l es
@@ -145,7 +145,7 @@ Copy the example list, then add one link per line:
 cp episode_urls.example.txt episode_urls.txt
 ```
 
-Each line can be a YouTube video, an Apple Podcasts episode link (the kind with `?i=` at the end) or a direct link to an MP3 file, mixed in any order. A feed address is a whole show, so it belongs after `--playlist`, not in the list. The list used to be called `youtube_urls.txt`: that name still works, with a note, if the new one doesn't exist.
+Each line can be a YouTube video, an Apple Podcasts episode link (the kind with `?i=` at the end) or a direct link to an episode's audio, mixed in any order. Any address that isn't a YouTube or Apple Podcasts link is treated as the audio file of one episode, whatever it ends with. A feed address is a whole show, so it belongs after `--playlist`: in the list it fails with a message, since the address turns out not to be audio. The list used to be called `youtube_urls.txt`: that name still works, with a note, if the new one doesn't exist.
 
 Blank lines and lines beginning with `#` are ignored. Duplicate links are skipped. A video URL containing `&list=...` still processes just that video in URL-list mode. The same episode reached by two different kinds of link (say an Apple link and its direct MP3 link) is not recognized as the same, so avoid listing it twice.
 

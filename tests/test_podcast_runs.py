@@ -370,6 +370,14 @@ class FeedRunTests(PodcastRunTestCase):
         self.assertEqual(self.calls("yt-dlp"), [])  # no YouTube tools were needed
         self.assertEqual(len(self.calls("mw")), 3)
 
+    def test_a_feed_at_an_ordinary_address_is_read_as_a_feed(self):
+        plain = self.host.add_feed([episode(1)], path="/shows/perseguidos", title="Plano")
+
+        self.run_script("--pl", plain)
+
+        self.assertEqual(self.stems(), ["Episodio 1"])
+        self.assertEqual(self.calls("yt-dlp"), [])
+
     def test_each_mp3_is_the_episodes_own_audio(self):
         self.run_script("--pl", self.feed)
 
@@ -539,6 +547,17 @@ class UrlListRunTests(PodcastRunTestCase):
         )
         self.assertIn("Episodio de Apple__1000999", names)
 
+    def test_an_address_that_is_not_youtube_or_apple_is_an_episodes_audio_whatever_it_ends_with(
+        self,
+    ):
+        self.urls.write_text(f"{self.host.url}/audio/no-extension\n")
+
+        self.run_script(self.urls)
+
+        self.assertEqual(self.audio_requests(), ["/audio/no-extension"])
+        self.assertEqual(len(self.folders()), 1)
+        self.assertEqual(self.calls("yt-dlp"), [])
+
     def test_a_second_run_skips_all_three_without_asking_anyone_again(self):
         self.run_script(self.urls)
         lookups = len([c for c in self.calls("yt-dlp") if "-J" in c])
@@ -555,8 +574,9 @@ class UrlListRunTests(PodcastRunTestCase):
 
         result = self.run_script(self.urls, expect=1)
 
-        self.assertIn("not a podcast episode", result.stderr)
-        self.assertEqual(len(self.folders()), 1)
+        self.assertIn("not an audio file", result.stderr)
+        self.assertIn("--playlist", result.stderr)
+        self.assertEqual(len(self.folders()) - 1, 1)  # the feed's line made no episode
 
     def test_the_bulk_layout_takes_a_mixed_list_too(self):
         self.run_script(self.urls, "--layout", "bulk", "--batch-name", "Mezcla")
