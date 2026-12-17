@@ -153,7 +153,7 @@ def choose_episode_stem(
     if desired.casefold() in taken:
         desired = tagged_name(title, [tag, video_id], taken)
     if desired.casefold() in taken:
-        raise WorkflowError(f"Filename conflict for video ID {video_id}")
+        raise WorkflowError(f"Filename conflict for episode ID {video_id}")
     names[video_id] = desired
     return desired
 
@@ -395,7 +395,7 @@ def process_collection(
     pending_file = extras / PENDING_FILE
     pending = load_pending(pending_file)
     write_episode_list(folder, episodes)
-    print(f"{title} | {len(episodes)} videos | {folder}", flush=True)
+    print(f"{title} | {len(episodes)} episodes | {folder}", flush=True)
     upload_failed = False
     if target and options.upload.upload_all:  # episodes from earlier runs go first
         if options.layout == "bulk":
@@ -465,7 +465,7 @@ def process_playlist(playlist_url: str, base_dir: Path, options: Options) -> int
     show = sources.source_for(playlist_url).list_show(playlist_url, options)
     info, episodes = show.info, show.episodes
     playlist_id = slug(str(info.get("id") or "playlist"))
-    title = clean_title(info.get("title"), "YouTube Playlist")
+    title = clean_title(info.get("title"), "Playlist")
     # Reuse an existing playlist folder by ID even if YouTube renamed the playlist.
     # The ID suffix prevents collisions between identically named playlists.
     suffix = folder_suffix(options)
@@ -494,7 +494,7 @@ def process_url_batch(
             known_info[urls[0]] = sources.source_for(urls[0]).get_info(urls[0], options)
         except WorkflowError as exc:
             raise WorkflowError(
-                f"Cannot name the folder after the first video ({exc}); use --batch-name"
+                f"Cannot name the folder after the first episode ({exc}); use --batch-name"
             ) from exc
         name = slug(clean_title(known_info[urls[0]].get("title"), UNTITLED_VIDEO))
     episodes = []
@@ -587,7 +587,7 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     for url, reason in failures:
         print(f"  {url}: {reason}", file=sys.stderr)
     if tally.successes:
-        print("Each video folder has a matching MP3 and SRT to import into LingQ.")
+        print("Each episode folder has a matching MP3 and SRT to import into LingQ.")
     if target:
         folders = (f for url in urls for f in video_folders(url, base_dir, folder_suffix(options)))
         lessons = [lesson for f in folders if (lesson := autoupload.video_folder_lesson(f))]

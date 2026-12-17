@@ -172,18 +172,18 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--language CODE`, `-l CODE` | Transcript language, as a code such as `ko`, `es`, `fr`, `ja` or `pt-BR` | `language` under `[output]` in `config.ini`; an error if neither is set |
 | `--output-dir PATH` | Destination directory | `config.ini` setting, else `~/Lingq_Videos` |
 | `--model MODEL_ID` | Override the MacWhisper model | `config.ini` setting, else the app's selection |
-| `-n COUNT`, `--limit COUNT` | Process at most COUNT new videos, so the next run continues where this one stopped (videos an earlier run finished are skipped and don't count); `0` means no limit | `config.ini` setting, else no limit |
-| `--reverse` / `--no-reverse` | Process the videos last to first; with `--limit`, the limit counts from the end of the list | `config.ini` setting, else off |
-| `--retry` | With `--limit`, retry videos that failed or only partly worked | Off |
-| `--rebuild` | Process videos an earlier run finished again, reusing the downloads and transcripts already saved, so changed settings apply to them (see below) | Off |
-| `--layout {bulk,episode}` | Organize output as one folder of pairs, or a folder per video | `config.ini` setting, else `bulk` for playlists and `episode` for URL lists |
-| `--batch-name NAME` | Folder name for a URL-list run with the bulk layout | The first video's title |
+| `-n COUNT`, `--limit COUNT` | Process at most COUNT new episodes, so the next run continues where this one stopped (episodes an earlier run finished are skipped and don't count); `0` means no limit | `config.ini` setting, else no limit |
+| `--reverse` / `--no-reverse` | Process the episodes last to first; with `--limit`, the limit counts from the end of the list | `config.ini` setting, else off |
+| `--retry` | With `--limit`, retry episodes that failed or only partly worked | Off |
+| `--rebuild` | Process episodes an earlier run finished again, reusing the downloads and transcripts already saved, so changed settings apply to them (see below) | Off |
+| `--layout {bulk,episode}` | Organize output as one folder of pairs, or a folder per episode | `config.ini` setting, else `bulk` for playlists and `episode` for URL lists |
+| `--batch-name NAME` | Folder name for a URL-list run with the bulk layout | The first episode's title |
 | `--any-language` | Process podcast shows and episodes that seem to be in another language than `--language` (with a warning) instead of stopping or leaving them out | Off |
 | `--macwhisper MODE` | When to transcribe: `always`, `no_manual`, `missing_any`, `never`. Applies to every source in the run | The source's setting, else `config.ini`'s `[transcription]` setting, else `no_manual` |
 | `--priority SOURCES` | Which transcript becomes the SRT, in order of preference: a comma-separated list of `manual`, `macwhisper`, `auto`, such as `manual,macwhisper`. Applies to every source in the run | The source's setting, else `config.ini`'s `[import]` setting, else `manual, macwhisper, auto` |
 | `--browser NAME`, `-b NAME`, `--cookies-from-browser NAME` | Browser from which yt-dlp reads cookies | `chrome` |
 | `--no-browser-cookies` | Disable browser cookie extraction | Off |
-| `--force` | Re-run MacWhisper even if a transcript is saved, and process finished videos again (like `--rebuild`) | Off |
+| `--force` | Re-run MacWhisper even if a transcript is saved, and process finished episodes again (like `--rebuild`) | Off |
 | `--upload` / `--no-upload` | Upload the episodes to LingQ after downloading, or not (see [Uploading to LingQ](#uploading-to-lingq)) | `upload_bulk` or `upload_episode` under `[lingq]`, whichever matches the layout, else off |
 | `--upload-all` | Also upload episodes from earlier runs that are not in the course yet, first (turns uploading on) | Off |
 | `--course-name NAME`, `--course-id ID` | The LingQ course to upload to, by name (added to if it exists, made if not) or by number | The playlist or batch name; required for a URL list in the episode layout |

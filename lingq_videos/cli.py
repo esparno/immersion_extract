@@ -81,7 +81,7 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
     what.add_argument(
         "--playlist",
         "--pl",
-        metavar="YOUTUBE_PLAYLIST_URL",
+        metavar="SHOW_URL",
         help="Process every episode of this show instead of a URL file: a YouTube playlist, "
         "an Apple Podcasts show link, or a podcast feed address (any other address is read "
         "as a feed)",
@@ -91,14 +91,14 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         "--limit",
         type=int,
         metavar="COUNT",
-        help="Process at most COUNT new videos this run, so the next run continues where this "
-        "one stopped (videos an earlier run finished are skipped and don't count). "
+        help="Process at most COUNT new episodes this run, so the next run continues where this "
+        "one stopped (episodes an earlier run finished are skipped and don't count). "
         f"0 means no limit (default: {CONFIG_FILENAME} setting, else no limit)",
     )
     what.add_argument(
         "--reverse",
         action=argparse.BooleanOptionalAction,
-        help=f"Process the videos last to first (--no-reverse turns off a {CONFIG_FILENAME} "
+        help=f"Process the episodes last to first (--no-reverse turns off a {CONFIG_FILENAME} "
         "setting). With --limit, the limit then counts from the end of the list",
     )
     what.add_argument(
@@ -111,14 +111,14 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
     what.add_argument(
         "--retry",
         action="store_true",
-        help="With --limit, don't skip videos that failed or only partly worked earlier",
+        help="With --limit, don't skip episodes that failed or only partly worked earlier",
     )
     what.add_argument(
         "--rebuild",
         action="store_true",
-        help="Process videos an earlier run finished again, reusing the downloads and "
+        help="Process episodes an earlier run finished again, reusing the downloads and "
         "transcripts already saved, so changed settings such as priority or caption_variants "
-        "apply to them. Without it, finished videos are skipped",
+        "apply to them. Without it, finished episodes are skipped",
     )
     transcription = parser.add_argument_group("language and transcription")
     transcription.add_argument(
@@ -133,9 +133,10 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
     transcription.add_argument(
         "--macwhisper",
         choices=MACWHISPER_MODES,
-        help="When to transcribe with MacWhisper: always = every video; no_manual = when "
-        "YouTube has no manual captions; missing_any = unless it has both manual and "
-        "automatic captions (YouTube only: podcasts use no_manual instead); never. "
+        help="When to transcribe with MacWhisper: always = every episode; no_manual = unless "
+        "it has manual captions (YouTube) or a transcript in its feed (podcasts); "
+        "missing_any = unless it has both manual and automatic captions (YouTube only: "
+        "podcasts use no_manual instead); never. "
         "Applies to every source in the run (default: the "
         f"source's setting in {CONFIG_FILENAME}, else the [transcription] setting, else "
         f"{DEFAULT_MACWHISPER})",
@@ -160,7 +161,7 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
     transcription.add_argument(
         "--force",
         action="store_true",
-        help="Re-run MacWhisper even if a saved transcript exists, process finished videos "
+        help="Re-run MacWhisper even if a saved transcript exists, process finished episodes "
         "again (like --rebuild), and allow switching a folder to a different language",
     )
     output = parser.add_argument_group("where the files go")
@@ -174,13 +175,13 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         "--layout",
         choices=LAYOUTS,
         help="bulk: one folder of MP3/SRT pairs, ready for LingQ's bulk import; episode: a "
-        f"folder per video (default: {CONFIG_FILENAME} setting, else bulk for playlists and "
+        f"folder per episode (default: {CONFIG_FILENAME} setting, else bulk for playlists and "
         "episode for URL lists)",
     )
     output.add_argument(
         "--batch-name",
         help="Name for the folder of a URL-list run with the bulk layout "
-        "(default: the first video's title)",
+        "(default: the first episode's title)",
     )
     youtube = parser.add_argument_group("YouTube access")
     auth = youtube.add_mutually_exclusive_group()
@@ -197,7 +198,7 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
     auth.add_argument(
         "--no-browser-cookies",
         action="store_true",
-        help="Do not pass browser cookies (for public videos that work without login)",
+        help="Do not pass browser cookies (for public YouTube videos that work without login)",
     )
     lingq = parser.add_argument_group("upload to LingQ (needs a LingQ API key)")
     lingq.add_argument(
