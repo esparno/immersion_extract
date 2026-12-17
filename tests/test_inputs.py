@@ -510,6 +510,8 @@ class CommandLineErrorTests(helpers.FakeToolsTestCase):
             stderr=subprocess.PIPE,
             text=True,
             env=self.env,
+            # A test started as a background job has Ctrl+C ignored, and would pass that on.
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         )
         self.addCleanup(process.kill)
         for _ in range(100):  # wait until the script is waiting on the fake yt-dlp

@@ -529,7 +529,7 @@ ruff format . && ruff check .
 
 To have this done for you on every commit, install the [pre-commit](https://pre-commit.com/) hook once (`pip install pre-commit && pre-commit install`). It formats the code and fixes what ruff can fix, using the same ruff version as CI. CI still checks the formatting, in case the hook was skipped.
 
-Run the test suite from the project directory:
+Run the test suite from the project directory (in CI it is run as three groups of test files, listed in `.github/workflows/tests.yml`; add a new test file to a group there, and `tests/test_workflow.py` fails if you forget):
 
 ```bash
 python3 -m unittest discover -s tests -v

@@ -6,18 +6,29 @@ on:
 
 jobs:
   test:
+    name: test (${{ matrix.group.name }}, ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
         # The oldest supported version, and the latest stable one.
         python-version: ["3.10", "3.x"]
+        # The test files are split into groups that take about as long as each other. Every
+        # test file must be in exactly one group: tests/test_workflow.py checks this.
+        group:
+          - name: single videos
+            modules: test_single_video test_inputs test_launcher test_install
+          - name: playlists and podcasts
+            modules: test_podcast_runs test_playlist test_podcast test_feeds test_apple test_fetch test_sources
+          - name: uploads and the rest
+            modules: test_auto_upload test_upload test_lingq_changes test_lingq_api test_video_links test_courses test_upload_plan test_renaming test_config test_languages test_names test_transcripts test_completion test_help test_workflow
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
       - name: Run tests
-        run: python -m unittest discover -s tests -v
+        working-directory: tests
+        run: python -m unittest -v ${{ matrix.group.modules }}
 
   lint:
     runs-on: ubuntu-latest
