@@ -52,14 +52,18 @@ def get_json(url: str, timeout: float = TIMEOUT_SECONDS) -> Any:
 
 
 def download(
-    url: str, destination: Path, check: Callable[[int | None, str], None] | None = None
+    url: str,
+    destination: Path,
+    check: Callable[[int | None, str], None] | None = None,
+    check_start: Callable[[bytes], None] | None = None,
 ) -> int:
     """Save a web address to a file, following redirects. Returns the size in bytes.
 
     The file is written under another name and renamed when complete, so an interrupted
     download never leaves a file that looks finished. `check` is given the size the server
     announces (None if it doesn't) and its kind of content, before any audio is read, and can
-    refuse the download by raising an error.
+    refuse the download by raising an error. `check_start` is given the first bytes that
+    arrive and can refuse in the same way, so a wrong kind of file is dropped at once.
     """
     partial = destination.with_name(destination.name + ".part")
     size = 0
@@ -72,6 +76,8 @@ def download(
                     response.headers.get("Content-Type", ""),
                 )
             while chunk := response.read(CHUNK_BYTES):
+                if check_start and not size:
+                    check_start(chunk)
                 handle.write(chunk)
                 size += len(chunk)
     except BaseException:

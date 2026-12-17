@@ -37,6 +37,7 @@ class FakePodcastHost:
         self.feeds = {}  # path -> {"title", "language", "episodes"}
         self.audio_status = {}  # audio path -> an HTTP status to answer with instead
         self.audio_bytes = {}  # audio path -> the bytes to serve instead
+        self.audio_types = {}  # audio path -> the content type to say it has instead
         self.apple = None  # {"id", "title", "count", "feed", "episodes", "country"} for the lookup
         self.requests = []  # (method, path and query) of everything asked for
         owner = self
@@ -77,7 +78,9 @@ class FakePodcastHost:
                     return self.reply(b"no", owner.audio_status[split.path])
                 if split.path.startswith("/audio/") or split.path.startswith("/transcripts/"):
                     body = owner.audio_bytes.get(split.path) or audio_body(split.path)
-                    return self.reply(body, content_type="audio/mpeg")
+                    return self.reply(
+                        body, content_type=owner.audio_types.get(split.path, "audio/mpeg")
+                    )
                 return self.reply(b"not found", 404)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

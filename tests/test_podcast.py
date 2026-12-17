@@ -411,6 +411,19 @@ class DownloadAudioTests(HostTestCase):
             self.download()
         self.assertFalse((self.folder / "a.mp3").exists())
 
+    def test_a_file_is_judged_by_its_first_bytes_not_by_the_type_the_server_gives(self):
+        self.host.audio_types["/audio/ep1.mp3"] = "text/plain"  # a host that gets this wrong
+
+        self.assertEqual(self.download().read_bytes(), b"FAKE MP3 /audio/ep1.mp3")
+
+    def test_json_and_bom_prefixed_pages_are_not_audio_either(self):
+        for body in (b'{"error": "nope"}', b"\xef\xbb\xbf  <html>", b"\n<?xml version='1.0'?>"):
+            with self.subTest(body):
+                self.host.audio_bytes["/audio/ep1.mp3"] = body
+                with self.assertRaisesRegex(WorkflowError, "not an audio file"):
+                    self.download()
+                self.assertEqual(list(self.folder.iterdir()), [])
+
     def test_a_web_page_or_a_feed_is_not_audio(self):
         self.host.add_feed([episode(1)], path="/page")
 
@@ -450,7 +463,7 @@ class DownloadAudioTests(HostTestCase):
         with (
             mock.patch.object(podcast, "MAX_AUDIO_BYTES", 10),
             mock.patch.object(
-                fetch, "download", lambda url, target, check: target.write_bytes(b"x" * 11)
+                fetch, "download", lambda url, target, *checks: target.write_bytes(b"x" * 11)
             ),
             self.assertRaisesRegex(SkipEpisode, "over LingQ"),
         ):
@@ -550,11 +563,10 @@ class LanguageTests(unittest.TestCase):
             with self.subTest(written), self.assertRaisesRegex(WorkflowError, "--any-language"):
                 podcast.check_show_language(written, options())
 
-    def test_processing_anyway_gives_a_warning(self):
-        (message,) = podcast.PODCAST.notices({"language": "en"}, options(any_language=True))
+    def test_the_warning_is_given_once_for_the_show_not_for_each_episode(self):
+        info = {"title": "Episodio 1", "language": "en"}
 
-        self.assertIn('not "es"', message)
-        self.assertEqual(podcast.PODCAST.notices({"language": "en"}, options()), [])
+        self.assertEqual(podcast.PODCAST.notices(info, options(any_language=True)), [])
 
     def test_a_whole_show_in_another_language_stops_the_run(self):
         with self.assertRaisesRegex(WorkflowError, "--any-language"):

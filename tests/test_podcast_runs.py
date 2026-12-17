@@ -380,8 +380,8 @@ class LanguageRunTests(PodcastRunTestCase):
     def test_any_language_processes_it_with_a_warning(self):
         result = self.run_script("--pl", self.english, "--any-language")
 
-        self.assertIn("processing it anyway", result.stdout)
-        self.assertIn("Note: this episode seems to be in en, not", result.stdout)
+        self.assertEqual(result.stdout.count("processing it anyway"), 1)  # once, not per episode
+        self.assertNotIn("this episode seems", result.stdout)
         self.assertEqual(self.stems(), ["Episodio 1", "Episodio 2"])
 
     def test_another_regional_variant_of_the_language_is_accepted(self):

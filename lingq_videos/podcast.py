@@ -162,6 +162,19 @@ def _feed_transcript(
     return (found[form], form) if form else None
 
 
+def _refuse_markup(start: bytes) -> None:
+    """Refuse a file that begins like a web page, a feed or JSON: audio never does.
+
+    The file's own first bytes are trusted over the server's idea of its content type, which
+    some hosts get wrong for real audio.
+    """
+    if start.lstrip(b"\xef\xbb\xbf \t\r\n")[:1] in (b"<", b"{"):
+        raise WorkflowError(
+            "this address is a web page or a feed, not an audio file "
+            "(for a whole show, use --playlist)"
+        )
+
+
 def _size_text(size: float) -> str:
     return f"{size / MIB:.1f} MB" if size >= 100_000 else f"{size / 1024:.0f} KB"
 
@@ -349,8 +362,6 @@ class PodcastSource:
 
     def notices(self, info: dict[str, Any], options: Options) -> list[str]:
         messages = []
-        if options.any_language and (mismatch := _wrong_language(info, options.profile)):
-            messages.append(f"Note: this episode {mismatch}; processing it anyway.")
         title = str(info.get("title") or "").casefold()
         if any(word in title for word in PREVIEW_WORDS):
             messages.append("Note: the title looks like a preview or a subscribers-only episode.")
@@ -373,11 +384,6 @@ class PodcastSource:
         def check(served: int | None, content_type: str) -> None:
             """Refuse before any audio comes in: not audio, too big for LingQ, or too short."""
             kind = content_type.split(";")[0].strip().lower()
-            if kind.startswith("text/") or any(x in kind for x in ("xml", "json", "html")):
-                raise WorkflowError(
-                    "this address is a web page or a feed, not an audio file "
-                    "(for a whole show, use --playlist)"
-                )
             if kind.startswith("audio/") and kind not in MP3_TYPES:
                 raise SkipEpisode(f"its audio is {kind}; only MP3 is supported for now")
             if reason := _too_big(served or declared):
@@ -397,7 +403,7 @@ class PodcastSource:
         target = folder / filename
         print(f"    Downloading the audio from {parse.urlsplit(audio_url).hostname}", flush=True)
         try:
-            fetch.download(audio_url, target, check)
+            fetch.download(audio_url, target, check, _refuse_markup)
         except fetch.AccessDeniedError as exc:
             raise SkipEpisode(
                 "the audio needs a login (a subscribers-only episode?), which isn't supported"
