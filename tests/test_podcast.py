@@ -374,10 +374,10 @@ class DownloadAudioTests(HostTestCase):
     def info(self, **more):
         return {"audio_url": f"{self.host.url}/audio/ep1.mp3", "audio_type": "audio/mpeg"} | more
 
-    def download(self, **more):
+    def download(self, run=None, **more):
         with contextlib.redirect_stdout(io.StringIO()):
             return podcast.PODCAST.download_audio(
-                "ignored", self.info(**more), self.folder, "a.mp3", options()
+                "ignored", self.info(**more), self.folder, "a.mp3", run or options()
             )
 
     def test_the_audio_is_saved_under_the_name_given(self):
@@ -458,16 +458,32 @@ class DownloadAudioTests(HostTestCase):
 
         self.assertFalse((self.folder / "a.mp3").exists())
 
-    def test_audio_much_smaller_than_the_feed_says_is_a_preview(self):
+    def test_audio_much_smaller_than_the_feed_says_is_left_out(self):
         with self.assertRaisesRegex(SkipEpisode, "much shorter than the feed says"):
             self.download(audio_size=1000)  # the host serves 23 bytes
 
         self.assertEqual(list(self.folder.iterdir()), [])
 
+    def test_the_short_audio_message_says_what_was_measured(self):
+        with self.assertRaisesRegex(SkipEpisode, r"server sends 0 KB, the feed says 1 KB"):
+            self.download(audio_size=1000)
+        with (
+            mock.patch.object(tools, "audio_duration_ms", return_value=190_000),
+            self.assertRaisesRegex(SkipEpisode, r"lasts 3:10, the feed says 1:02:00"),
+        ):
+            self.download(duration=3720)
+
+    def test_allow_short_audio_turns_both_length_checks_off(self):
+        keep = options(allow_short_audio=True)
+
+        self.assertTrue(self.download(keep, audio_size=1000).is_file())
+        with mock.patch.object(tools, "audio_duration_ms", return_value=30_000):
+            self.assertTrue(self.download(keep, duration=600).is_file())
+
     def test_audio_of_about_the_declared_size_is_kept(self):
         self.assertTrue(self.download(audio_size=30).is_file())
 
-    def test_audio_much_shorter_than_the_feed_says_is_a_preview_and_is_removed(self):
+    def test_audio_much_shorter_than_the_feed_says_is_left_out_and_removed(self):
         with (
             mock.patch.object(tools, "audio_duration_ms", return_value=30_000),
             self.assertRaisesRegex(SkipEpisode, "much shorter than the feed says"),

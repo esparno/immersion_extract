@@ -72,15 +72,24 @@ def check_layout(folder: Path, old_markers: tuple[str, ...]) -> None:
 
 
 def already_processed(
-    report: dict[str, Any], language: str, retry: bool = False, only_complete: bool = False
+    report: dict[str, Any],
+    language: str,
+    retry: bool = False,
+    only_complete: bool = False,
+    recheck_left_out: bool = False,
 ) -> bool:
-    """True if an earlier run finished this episode.
+    """True if an earlier run finished this episode, or left it out on purpose.
+
+    A left-out episode stays left out (nothing is asked of its host again) unless
+    recheck_left_out is set.
 
     Failed and partly successful episodes count too, unless retry is set or only_complete says
     that just a complete one does. (Without a limit, a failed episode is tried again at once.
     With one, it is left alone, or it would use up the limit on every run.)
     """
     finished = ("complete",) if retry or only_complete else ("complete", "partial", "failed")
+    if report.get("status") == "skipped" and not recheck_left_out:
+        finished = ("skipped",)
     return report.get("status") in finished and same_language(
         str(report.get("language") or ""), language
     )
@@ -93,6 +102,7 @@ def already_processed_url(
     retry: bool,
     suffix: str = "",
     only_complete: bool = False,
+    recheck_left_out: bool = False,
 ) -> bool:
     """True if this video's folder holds a finished report from an earlier run."""
     video_id = sources.episode_id(url)
@@ -100,7 +110,7 @@ def already_processed_url(
         return False
     for folder in base_dir.glob(f"*__{slug(video_id)}{suffix}"):
         report = read_saved_json(folder / EXTRAS_FOLDER / REPORT_FILE)
-        if already_processed(report, language, retry, only_complete):
+        if already_processed(report, language, retry, only_complete, recheck_left_out):
             return True
     return False
 
@@ -248,13 +258,18 @@ def _check_episode(
     """Decide what to do with an episode of a playlist or batch (see choose_action)."""
     saved = saved_episode_report(folder, options.layout, names, episode)
     done = already_processed(
-        saved, options.language, options.retry, only_complete=not options.limit
+        saved,
+        options.language,
+        options.retry,
+        only_complete=not options.limit,
+        recheck_left_out=options.recheck_left_out,
     )
     video_id = episode.get("id") or sources.episode_id(episode["url"])
     status = autoupload.upload_status(contents, video_id, names.get(video_id or ""))
-    action = choose_action(
-        tally, options, label, done, str(saved.get("title") or episode["title"]), status
-    )
+    name = str(saved.get("title") or episode["title"])
+    if saved.get("status") == "skipped":
+        name += f" (left out earlier: {saved.get('skip_reason')})"
+    action = choose_action(tally, options, label, done, name, status)
     if action == "skip":
         # Keep the title and link we already know, rather than the placeholders.
         episode["title"] = str(saved.get("title") or episode["title"])
@@ -548,6 +563,7 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
             options.retry,
             folder_suffix(options),
             only_complete=not options.limit,
+            recheck_left_out=options.recheck_left_out,
         )
         status = autoupload.upload_status(contents, sources.episode_id(url), None)
         action = choose_action(tally, options, label, done, url, status)

@@ -111,7 +111,14 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
     what.add_argument(
         "--retry",
         action="store_true",
-        help="With --limit, don't skip episodes that failed or only partly worked earlier",
+        help="With --limit, don't skip episodes that failed or only partly worked earlier. "
+        "Also looks again at episodes an earlier run left out",
+    )
+    what.add_argument(
+        "--allow-short-audio",
+        action="store_true",
+        help="Don't leave out a podcast episode whose audio is much shorter than its feed "
+        "says (use it when the feed's numbers are wrong)",
     )
     what.add_argument(
         "--rebuild",
@@ -357,6 +364,7 @@ def main(argv: list[str] | None = None) -> int:
             retry=args.retry,
             rebuild=args.rebuild,
             any_language=args.any_language,
+            allow_short_audio=args.allow_short_audio,
             episode_list=args.episode_list
             or settings.sources.get("podcast", SourceSettings()).episode_list
             or "auto",

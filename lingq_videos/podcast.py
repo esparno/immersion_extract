@@ -29,8 +29,8 @@ if TYPE_CHECKING:
 NAME = "podcast"
 YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 MP3_TYPES = ("audio/mpeg", "audio/mp3", "audio/x-mpeg", "audio/mpeg3", "audio/x-mp3")
-PREVIEW_RATIO = 0.5  # audio under this share of the size or length the feed gives is a preview
-PREVIEW_MESSAGE = "the audio is much shorter than the feed says (a preview?)"
+SHORT_RATIO = 0.5  # audio under this share of the size or length the feed gives is "too short"
+SHORT_AUDIO_MESSAGE = "the audio is much shorter than the feed says"
 PREVIEW_WORDS = ("preview", "trailer", "teaser", "suscriptor", "subscriber", "premium")
 SRT_TYPES = ("application/srt", "application/x-subrip", "text/srt", "text/x-srt")
 VTT_TYPES = ("text/vtt",)
@@ -160,6 +160,17 @@ def _feed_transcript(
             found.setdefault("vtt", address)
     form = "srt" if "srt" in found else "vtt" if "vtt" in found else None
     return (found[form], form) if form else None
+
+
+def _size_text(size: float) -> str:
+    return f"{size / MIB:.1f} MB" if size >= 100_000 else f"{size / 1024:.0f} KB"
+
+
+def _clock(seconds: float) -> str:
+    """A length as 3:10 or 1:02:00."""
+    seconds = int(seconds)
+    hours, rest = divmod(seconds, 3600)
+    return f"{hours}:{rest // 60:02}:{rest % 60:02}" if hours else f"{rest // 60}:{rest % 60:02}"
 
 
 def _too_big(size: int | None) -> str | None:
@@ -360,7 +371,7 @@ class PodcastSource:
         declared = info.get("audio_size")
 
         def check(served: int | None, content_type: str) -> None:
-            """Refuse before any audio comes in: not audio, too big for LingQ, or a preview."""
+            """Refuse before any audio comes in: not audio, too big for LingQ, or too short."""
             kind = content_type.split(";")[0].strip().lower()
             if kind.startswith("text/") or any(x in kind for x in ("xml", "json", "html")):
                 raise WorkflowError(
@@ -371,8 +382,16 @@ class PodcastSource:
                 raise SkipEpisode(f"its audio is {kind}; only MP3 is supported for now")
             if reason := _too_big(served or declared):
                 raise SkipEpisode(reason)
-            if served and declared and served < declared * PREVIEW_RATIO:
-                raise SkipEpisode(PREVIEW_MESSAGE)
+            if (
+                not options.allow_short_audio
+                and served
+                and declared
+                and served < declared * SHORT_RATIO
+            ):
+                raise SkipEpisode(
+                    f"{SHORT_AUDIO_MESSAGE}: the server sends {_size_text(served)}, "
+                    f"the feed says {_size_text(declared)}"
+                )
 
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / filename
@@ -388,9 +407,17 @@ class PodcastSource:
             raise SkipEpisode(reason)
         seconds = info.get("duration")
         actual = tools.audio_duration_ms(target)
-        if seconds and actual is not None and actual < seconds * 1000 * PREVIEW_RATIO:
+        if (
+            not options.allow_short_audio
+            and seconds
+            and actual is not None
+            and actual < seconds * 1000 * SHORT_RATIO
+        ):
             target.unlink()
-            raise SkipEpisode(PREVIEW_MESSAGE)
+            raise SkipEpisode(
+                f"{SHORT_AUDIO_MESSAGE}: it lasts {_clock(actual / 1000)}, "
+                f"the feed says {_clock(seconds)}"
+            )
         return target
 
     def collect_captions(

@@ -4,7 +4,7 @@
 # A test checks that every option the program has is listed here.
 
 # The options of each command, and the ones that take a value (the next word).
-_immersion_extract_main_options="-h --help --playlist --pl -l --language --output-dir --layout --batch-name -n --limit --reverse --no-reverse --retry --rebuild --episode-list --any-language --model --macwhisper --priority -b --browser --cookies-from-browser --no-browser-cookies --force --upload --no-upload --upload-all --course-name --course-id"
+_immersion_extract_main_options="-h --help --playlist --pl -l --language --output-dir --layout --batch-name -n --limit --reverse --no-reverse --retry --rebuild --episode-list --allow-short-audio --any-language --model --macwhisper --priority -b --browser --cookies-from-browser --no-browser-cookies --force --upload --no-upload --upload-all --course-name --course-id"
 _immersion_extract_main_valued="--playlist --pl -l --language --output-dir --layout --batch-name -n --limit --episode-list --model --macwhisper --priority -b --browser --cookies-from-browser --course-name --course-id"
 _immersion_extract_upload_options="-h --help --course-name --course-id -l --language -n --limit --request-mb --output-dir --dry-run"
 _immersion_extract_upload_valued="--course-name --course-id -l --language -n --limit --request-mb --output-dir"

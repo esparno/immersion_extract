@@ -250,16 +250,39 @@ class LeftOutTests(PodcastRunTestCase):
         run = json.loads((self.show_folder() / "report.json").read_text(encoding="utf-8"))
         self.assertEqual([x["title"] for x in run["left_out"]], ["Episodio 2"])
 
-    def test_a_left_out_episode_is_looked_at_again_on_the_next_run(self):
+    def test_a_left_out_episode_stays_left_out_and_nothing_is_asked_of_its_host_again(self):
+        self.host.audio_status["/audio/ep2.mp3"] = 403
+        self.run_script("--pl", self.feed)
+        del self.host.audio_status["/audio/ep2.mp3"]
+        asked = len(self.audio_requests())
+
+        result = self.run_script("--pl", self.feed)
+
+        self.assertEqual(self.stems(), ["Episodio 1", "Episodio 3"])
+        self.assertEqual(self.skipped(result), 3)
+        self.assertIn("left out earlier: the audio needs a login", result.stdout)
+        self.assertEqual(len(self.audio_requests()), asked)
+
+    def test_retry_looks_at_left_out_episodes_again(self):
         self.host.audio_status["/audio/ep2.mp3"] = 403
         self.run_script("--pl", self.feed)
         del self.host.audio_status["/audio/ep2.mp3"]
 
-        result = self.run_script("--pl", self.feed)
+        result = self.run_script("--pl", self.feed, "--retry")
 
         self.assertEqual(self.stems(), ["Episodio 1", "Episodio 2", "Episodio 3"])
         self.assertEqual(self.skipped(result), 2)  # the finished two
         self.assertEqual(self.report_of("Episodio 2")["status"], "complete")
+
+    def test_many_left_out_episodes_do_not_make_a_limited_run_walk_through_them_again(self):
+        for n in (1, 2):
+            self.host.audio_status[f"/audio/ep{n}.mp3"] = 403
+        self.run_script("--pl", self.feed)  # ep1 and ep2 are left out, ep3 is done
+        asked = len(self.audio_requests())
+
+        self.run_script("--pl", self.feed, "--limit", "1")
+
+        self.assertEqual(len(self.audio_requests()), asked)  # none of them was asked about
 
     def test_a_left_out_episode_does_not_use_up_the_limit(self):
         self.host.audio_status["/audio/ep1.mp3"] = 403  # the oldest
@@ -290,7 +313,7 @@ class LeftOutTests(PodcastRunTestCase):
         self.assertIn("SKIPPED: the audio is 250 MiB, over LingQ's 200 MiB limit", result.stdout)
         self.assertNotIn("/audio/ep2.mp3", self.audio_requests())
 
-    def test_a_preview_is_left_out_and_its_audio_is_not_kept(self):
+    def test_audio_much_shorter_than_the_feed_says_is_left_out_and_not_kept(self):
         self.host.add_feed(
             [episode(3), episode(2, size=5_000_000), episode(1)], title="Mi Podcast"
         )  # the feed says 5 MB; the host serves a few bytes
@@ -299,9 +322,19 @@ class LeftOutTests(PodcastRunTestCase):
 
         self.assertEqual(self.stems(), ["Episodio 1", "Episodio 3"])
         self.assertIn(
-            "SKIPPED: the audio is much shorter than the feed says (a preview?)", result.stdout
+            "SKIPPED: the audio is much shorter than the feed says: the server sends", result.stdout
         )
         self.assertEqual(list(self.show_folder().rglob("*.part")), [])
+
+    def test_the_message_says_what_was_measured_and_allow_short_audio_overrides_it(self):
+        self.host.add_feed([episode(3), episode(2, size=5_000_000), episode(1)], title="Mi Podcast")
+
+        result = self.run_script("--pl", self.feed)
+        self.assertIn("the server sends 0 KB, the feed says 4.8 MB", result.stdout)
+        self.assertEqual(self.stems(), ["Episodio 1", "Episodio 3"])
+
+        self.run_script("--pl", self.feed, "--allow-short-audio")
+        self.assertEqual(self.stems(), ["Episodio 1", "Episodio 2", "Episodio 3"])
 
     def test_a_title_that_looks_like_a_preview_is_only_warned_about(self):
         self.host.add_feed([episode(1, title="Avance (preview)")], title="Mi Podcast")
