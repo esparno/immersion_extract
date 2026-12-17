@@ -1,0 +1,10 @@
+# Formats the code and fixes what ruff can fix when you commit. Set it up once with:
+#   pip install pre-commit && pre-commit install
+# The ruff version matches the one CI uses (.github/workflows/tests.yml).
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
