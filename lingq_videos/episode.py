@@ -95,7 +95,9 @@ def _forget_other_language(extras_dir: Path, previous: object, profile: Language
     print(f"    Saved captions were for {previous}; fetching them again for {profile.code}")
 
 
-def _collect_macwhisper(found: Transcripts, mp3: Path, extras_dir: Path, options: Options) -> None:
+def _collect_macwhisper(
+    found: Transcripts, audio: Path, extras_dir: Path, options: Options
+) -> None:
     """Transcribe with MacWhisper when the settings call for it, or use a saved transcript."""
     wanted = extras_dir / f"macwhisper.{options.transcript_format}"
     others = [
@@ -109,7 +111,7 @@ def _collect_macwhisper(found: Transcripts, mp3: Path, extras_dir: Path, options
         return
     try:
         if run_macwhisper and (options.force or not saved):
-            macwhisper.transcribe(mp3, wanted, options.model, options.profile.macwhisper_code)
+            macwhisper.transcribe(audio, wanted, options.model, options.profile.macwhisper_code)
             for path in others:
                 path.unlink(missing_ok=True)  # now out of date
             saved = wanted
@@ -129,8 +131,8 @@ def _collect_macwhisper(found: Transcripts, mp3: Path, extras_dir: Path, options
 
 def _deliver(
     found: Transcripts,
-    mp3: Path,
-    delivered_mp3: Path,
+    audio: Path,
+    delivered_audio: Path,
     srt_file: Path,
     extras_dir: Path,
     options: Options,
@@ -139,8 +141,8 @@ def _deliver(
     """Save the preferred transcript as the episode's SRT; return which source it came from."""
     chosen = next((source for source in options.priority if source in found.srt), None)
     if chosen:
-        if mp3 != delivered_mp3:
-            mp3.replace(delivered_mp3)
+        if audio != delivered_audio:
+            audio.replace(delivered_audio)
         save_text_atomic(srt_file, found.srt[chosen])
         print(f"    READY [{chosen}]: {srt_file}", flush=True)
         for warning in found.sources[chosen]["qa"]["warnings"]:
@@ -148,8 +150,8 @@ def _deliver(
         return chosen
     # Don't leave an outdated or unpaired file looking ready to import.
     srt_file.unlink(missing_ok=True)
-    if pairs_only and mp3 == delivered_mp3:
-        mp3.replace(extras_dir / mp3.name)
+    if pairs_only and audio == delivered_audio:
+        audio.replace(extras_dir / audio.name)
     found.failures.append(f"no transcript available from: {', '.join(options.priority)}")
     return None
 
@@ -180,21 +182,27 @@ def process_episode(
     report = _new_report(url, info, stem, options)
     write_json(report_file, report)
     try:
-        delivered_mp3 = deliver_dir / f"{stem}.mp3"
-        if not is_valid_file(delivered_mp3) and (reason := source.skip_reason(info, options)):
+        delivered_audio = deliver_dir / f"{stem}{source.audio_suffix(info)}"
+        if not is_valid_file(delivered_audio) and (reason := source.skip_reason(info, options)):
             raise SkipEpisode(reason)
-        mp3 = (
-            delivered_mp3
-            if is_valid_file(delivered_mp3)
+        audio = (
+            delivered_audio
+            if is_valid_file(delivered_audio)
             else source.download_audio(
-                url, info, extras_dir if pairs_only else deliver_dir, f"{stem}.mp3", options
+                url, info, extras_dir if pairs_only else deliver_dir, delivered_audio.name, options
             )
         )
-        found = Transcripts(tools.audio_duration_ms(mp3), report["sources"], options.profile)
+        found = Transcripts(tools.audio_duration_ms(audio), report["sources"], options.profile)
         source.collect_captions(found, url, info, extras_dir, options)
-        _collect_macwhisper(found, mp3, extras_dir, options)
+        _collect_macwhisper(found, audio, extras_dir, options)
         chosen = _deliver(
-            found, mp3, delivered_mp3, deliver_dir / f"{stem}.srt", extras_dir, options, pairs_only
+            found,
+            audio,
+            delivered_audio,
+            deliver_dir / f"{stem}.srt",
+            extras_dir,
+            options,
+            pairs_only,
         )
         if chosen:
             report["import_source"] = chosen

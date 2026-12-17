@@ -19,6 +19,7 @@ from . import names as naming
 from . import youtube
 from .errors import WorkflowError
 from .files import (
+    AUDIO_SUFFIXES,
     BULK_FOLDER,
     EXTRAS_FOLDER,
     MAX_AUDIO_BYTES,
@@ -277,7 +278,7 @@ def _pairs_in(folder: Path) -> tuple[dict[str, Path], dict[str, Path]]:
     bulk = folder / BULK_FOLDER
     if bulk.is_dir():
         return (
-            {p.stem: p for p in sorted(bulk.glob("*.mp3"))},
+            {p.stem: p for p in sorted(bulk.iterdir()) if p.suffix in AUDIO_SUFFIXES},
             {p.stem: p for p in sorted(bulk.glob("*.srt"))},
         )
     names = read_saved_json(folder / EXTRAS_FOLDER / "filenames.json")
@@ -286,9 +287,11 @@ def _pairs_in(folder: Path) -> tuple[dict[str, Path], dict[str, Path]]:
     audio: dict[str, Path] = {}
     subtitles: dict[str, Path] = {}
     for stem in names.values():
-        for files, suffix in ((audio, ".mp3"), (subtitles, ".srt")):
-            if (folder / stem / f"{stem}{suffix}").is_file():
-                files[stem] = folder / stem / f"{stem}{suffix}"
+        for files, suffixes in ((audio, AUDIO_SUFFIXES), (subtitles, (".srt",))):
+            for suffix in suffixes:
+                if (folder / stem / f"{stem}{suffix}").is_file():
+                    files[stem] = folder / stem / f"{stem}{suffix}"
+                    break
     return audio, subtitles
 
 
@@ -622,19 +625,33 @@ def _new_lesson_job(
     )
 
 
+def _lock_patience() -> lingq_api.LockPatience:
+    """The waiting a step may do for lessons LingQ is still working on, shared by all of them."""
+    return lingq_api.LockPatience(
+        notice=lambda wait, left: print(
+            f"  LingQ is still working on a lesson; trying again in {wait:.0f} s "
+            f"({left:.0f} s of waiting left)",
+            flush=True,
+        )
+    )
+
+
 def _add_videos(key: str, target: Target, jobs: list[VideoJob], result: Result) -> None:
     """Put each lesson's YouTube video on its course lessons, reporting any that fail."""
     wanted = [job for job in jobs if job.lesson.link]
     if not wanted:
         return
     print(f"Adding YouTube videos to {len(wanted)} lessons", flush=True)
+    patience = _lock_patience()
     failures_before = len(result.failed)
     for job in wanted:
         try:
             if job.problem or not job.ids:
                 raise WorkflowError(job.problem or "not found in the course")
             for lesson_id in job.ids:
-                lingq_api.set_video_link(key, target.language, lesson_id, job.lesson.link or "")
+                lingq_api.set_video_link(
+                    key, target.language, lesson_id, job.lesson.link or "", patience
+                )
         except WorkflowError as exc:
             print(f"  LINK NOT ADDED: {job.lesson.title}: {exc}", flush=True)
             result.failed.append((job.lesson.title, f"link not added: {exc}"))
@@ -652,6 +669,7 @@ def _add_source_links(key: str, target: Target, jobs: list[VideoJob], result: Re
     if not wanted:
         return
     print(f"Adding source links to {len(wanted)} lessons", flush=True)
+    patience = _lock_patience()
     added = 0
     for number, job in enumerate(wanted):
         try:
@@ -659,13 +677,14 @@ def _add_source_links(key: str, target: Target, jobs: list[VideoJob], result: Re
                 raise WorkflowError(job.problem or "not found in the course")
             for lesson_id in job.ids:
                 lingq_api.set_source_link(
-                    key, target.language, lesson_id, job.lesson.source_url or ""
+                    key, target.language, lesson_id, job.lesson.source_url or "", patience
                 )
             added += 1
         except WorkflowError as exc:
             print(f"  LINK NOT ADDED: {job.lesson.title}: {exc}", flush=True)
             result.failed.append((job.lesson.title, f"link not added: {exc}"))
-            if not job.problem and job.ids:  # LingQ itself said no
+            if not job.problem and job.ids and not isinstance(exc, lingq_api.LockedError):
+                # LingQ itself said no; a lesson it was still busy with is only that lesson's
                 for later in wanted[number + 1 :]:
                     result.failed.append((later.lesson.title, "link not added: not tried"))
                 break

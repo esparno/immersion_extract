@@ -39,10 +39,13 @@ class Source(Protocol):
     def skip_reason(self, info: dict[str, Any], options: Options) -> str | None:
         """Why this episode should be left out before its audio is fetched, or None."""
 
+    def audio_suffix(self, info: dict[str, Any]) -> str:
+        """The file extension of the episode's audio: ".mp3", or ".m4a" for M4A."""
+
     def download_audio(
         self, url: str, info: dict[str, Any], folder: Path, filename: str, options: Options
     ) -> Path:
-        """Fetch the episode's audio into a folder as an MP3 with this file name."""
+        """Fetch the episode's audio into a folder with this file name (see audio_suffix)."""
 
     def collect_captions(
         self,
@@ -75,6 +78,9 @@ class YouTubeSource:
         warning = youtube.language_warning(info, options.profile) if options.any_language else None
         messages = (warning, youtube.caption_hint(info, options.profile))
         return [message for message in messages if message]
+
+    def audio_suffix(self, info: dict[str, Any]) -> str:
+        return ".mp3"  # yt-dlp is asked for MP3
 
     def skip_reason(self, info: dict[str, Any], options: Options) -> str | None:
         if options.any_language:

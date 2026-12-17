@@ -15,6 +15,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 from urllib import error, parse
 from urllib.request import Request, urlopen
@@ -29,12 +30,46 @@ IMPORT_TIMEOUT_SECONDS = 600  # an import request can carry hundreds of megabyte
 TIMEOUT_SECONDS = 60
 MAX_PAGES = 50  # a stop, in case LingQ never says a list has ended
 LINK_WAITS = (0.0, 1.0, 3.0, 8.0)  # seconds before each try at putting a video on a lesson
+LOCK_WAITS = (2.0, 4.0, 8.0, 16.0, 30.0)  # seconds before each new try at a locked lesson
+LOCK_PATIENCE_SECONDS = 300.0  # in all, how long a step waits for lessons LingQ is working on
 LIBRARY_PAGES = 10  # pages of 100 lessons to look through for a lesson in the library listing
+AUDIO_KINDS = {".mp3": "audio/mpeg", ".m4a": "audio/x-m4a"}  # what is said of each audio file
 WAIT_SCALE_VARIABLE = "LINGQ_WAIT_SCALE"  # tests set this to 0 so waiting takes no time
 
 
 class RequestTooLargeError(WorkflowError):
     """LingQ refused an import request, or hung up on it, because it was too big."""
+
+
+class LockPatience:
+    """How long a step is still willing to wait for lessons LingQ is working on.
+
+    It is shared by all the lessons of the step, so one lesson that never unlocks can't hold up
+    a whole run: when it is used up, each remaining lesson gets one try and is then reported.
+    """
+
+    def __init__(
+        self,
+        seconds: float = LOCK_PATIENCE_SECONDS,
+        notice: Callable[[float, float], None] | None = None,
+    ) -> None:
+        self.seconds = seconds
+        self.notice = notice  # told how long this wait is, and how much waiting is left after it
+
+    def wait(self, tries: int) -> bool:
+        """Wait before another try at a locked lesson; False if the patience is used up."""
+        seconds = LOCK_WAITS[min(tries, len(LOCK_WAITS) - 1)]
+        if seconds > self.seconds:
+            return False
+        self.seconds -= seconds
+        if self.notice:
+            self.notice(seconds, self.seconds)
+        pause(seconds)
+        return True
+
+
+class LockedError(WorkflowError):
+    """LingQ is still working on a lesson (for example reading its text) and won't change it yet."""
 
 
 class NotFoundError(WorkflowError):
@@ -81,6 +116,15 @@ def _readable(text: str) -> str:
     return " ".join(re.sub(r"<[^>]+>", " ", text).split())[:200]
 
 
+def _is_locked(body: str) -> bool:
+    """True if a reply says the lesson is locked while LingQ processes it."""
+    try:
+        reply = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(reply, dict) and reply.get("errorType") == "locked"
+
+
 def _http_error(exc: error.HTTPError, doing: str) -> WorkflowError:
     """An error reply from LingQ as a message ("doing" says what was being asked)."""
     if exc.code in (401, 403):
@@ -89,7 +133,10 @@ def _http_error(exc: error.HTTPError, doing: str) -> WorkflowError:
         )
     if exc.code == 404:
         return NotFoundError(f"LingQ could not find what {doing} asked for (HTTP 404)")
-    detail = _readable(exc.read().decode("utf-8", errors="replace"))
+    body = exc.read().decode("utf-8", errors="replace")
+    if exc.code == 400 and _is_locked(body):
+        return LockedError(f"LingQ is still working on the lesson ({_readable(body)})")
+    detail = _readable(body)
     return WorkflowError(f"LingQ rejected {doing} (HTTP {exc.code}): {detail}")
 
 
@@ -208,34 +255,62 @@ def library_titles(key: str, language: str, lesson_ids: set[int]) -> dict[int, s
     return found
 
 
+def _while_locked(patience: LockPatience, call: Callable[[], Any]) -> Any:
+    """Make a request, and make it again after a wait for as long as LingQ says the lesson is
+    locked (it is still working on it) and the patience lasts."""
+    tries = 0
+    while True:
+        try:
+            return call()
+        except LockedError:
+            if not patience.wait(tries):
+                raise
+            tries += 1
+
+
 def _update_until_kept(
-    key: str, path: str, body: dict[str, Any], field: str, expected: str, what: str
+    key: str,
+    path: str,
+    body: dict[str, Any],
+    field: str,
+    expected: str,
+    what: str,
+    patience: LockPatience | None = None,
 ) -> None:
     """Update a lesson and check that LingQ kept it, sending the update again if it did not.
 
     LingQ can accept an update and then lose it (a lesson is still being processed just
     after it is imported), so the lesson is read back after each try.
     """
+    patience = patience or LockPatience()
     for wait in LINK_WAITS:
         pause(wait)
-        patch_json(key, path, body)
-        if get_json(key, path).get(field) == expected:
+        _while_locked(patience, lambda: patch_json(key, path, body))
+        # LingQ can accept the update and then refuse to show the lesson while it is still
+        # working on it, so reading it back waits in the same way.
+        if _while_locked(patience, lambda: get_json(key, path)).get(field) == expected:
             return
     raise WorkflowError(f"LingQ did not keep the {what}")
 
 
-def set_video_link(key: str, language: str, lesson_id: int, link: str) -> None:
+def set_video_link(
+    key: str, language: str, lesson_id: int, link: str, patience: LockPatience | None = None
+) -> None:
     """Put a YouTube video on a lesson. `video` is what makes LingQ attach the video; the
     other two fields say where it is from."""
     path = f"/api/v3/{parse.quote(language)}/lessons/{lesson_id}/"
     body = {"originalUrl": link, "external_type": "youtube", "video": link}
-    _update_until_kept(key, path, body, "videoUrl", link, "video link")
+    _update_until_kept(key, path, body, "videoUrl", link, "video link", patience)
 
 
-def set_source_link(key: str, language: str, lesson_id: int, link: str) -> None:
+def set_source_link(
+    key: str, language: str, lesson_id: int, link: str, patience: LockPatience | None = None
+) -> None:
     """Say which web page a lesson came from (no video; for a podcast episode)."""
     path = f"/api/v3/{parse.quote(language)}/lessons/{lesson_id}/"
-    _update_until_kept(key, path, {"originalUrl": link}, "originalUrl", link, "source link")
+    _update_until_kept(
+        key, path, {"originalUrl": link}, "originalUrl", link, "source link", patience
+    )
 
 
 def set_lesson_title(key: str, language: str, lesson_id: int, title: str) -> None:
@@ -256,7 +331,7 @@ class MultipartBody(io.RawIOBase):
                 f"\r\n\r\n{value}\r\n".encode()
             )
         for path in files:
-            kind = "audio/mpeg" if path.suffix == ".mp3" else "application/x-subrip"
+            kind = AUDIO_KINDS.get(path.suffix, "application/x-subrip")
             self._chunks.append(
                 f'--{self.boundary}\r\nContent-Disposition: form-data; name="files"; '
                 f'filename="{path.name}"\r\nContent-Type: {kind}\r\n\r\n'.encode()
