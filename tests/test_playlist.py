@@ -54,7 +54,7 @@ class PlaylistTests(FakeToolsTestCase):
         )
         bulk = folder / "LingQ_Bulk_Import"
         stems = {f.stem for f in bulk.glob("*.mp3")}
-        self.assertEqual(len(self.bulk_names()), 6)  # nothing but MP3/SRT pairs
+        self.assertEqual(len(self.bulk_names()), 6)  # nothing but audio/SRT pairs
         self.assertEqual(len(stems), 3)
         self.assertEqual(stems, {f.stem for f in bulk.glob("*.srt")})
         self.assertIn(MANUAL_STEM, stems)

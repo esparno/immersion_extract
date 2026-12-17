@@ -130,10 +130,10 @@ class RunMessageTests(AutoUploadTestCase):
 
     def test_the_pairs_line_says_downloaded_when_uploading_and_ready_to_import_when_not(self):
         uploading = self.run_script("--playlist", PLAYLIST_URL, "--upload")
-        self.assertIn("MP3/SRT pairs downloaded in this run: 3", uploading.stdout)
+        self.assertIn("Audio/SRT pairs downloaded in this run: 3", uploading.stdout)
 
         plain = self.run_script("--playlist", PLAYLIST_URL, "--no-upload", "--force")
-        self.assertIn("MP3/SRT pairs ready to import: 3", plain.stdout)
+        self.assertIn("Audio/SRT pairs ready to import: 3", plain.stdout)
 
     def skipped_lines(self, result):
         return [line for line in result.stdout.splitlines() if "Skipped download" in line]

@@ -264,7 +264,7 @@ TWO_PER_REQUEST = "0.0001"
 
 
 def make_bulk_folder(folder, stems, language="es", layout="bulk"):
-    """Make a finished playlist folder with a small MP3/SRT pair for each stem, in order.
+    """Make a finished playlist folder with a small audio/SRT pair for each stem, in order.
 
     Video IDs are vid000, vid001... and each lesson's text says which lesson it belongs to.
     The bulk layout has the pairs together in LingQ_Bulk_Import; the episode layout has a

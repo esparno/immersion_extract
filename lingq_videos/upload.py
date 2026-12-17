@@ -44,7 +44,7 @@ SPLIT_WAITS = (2.0, 4.0, 8.0, 16.0, 30.0)  # seconds between looks at the course
 
 @dataclass(frozen=True)
 class Lesson:
-    """One MP3/SRT pair to upload. Its title is the file name without the extension."""
+    """One audio/SRT pair to upload. Its title is the file name without the extension."""
 
     title: str
     audio: Path
@@ -274,7 +274,7 @@ def find_links(folder: Path, titles: set[str]) -> dict[str, str]:
 
 
 def _pairs_in(folder: Path) -> tuple[dict[str, Path], dict[str, Path]]:
-    """The MP3 and SRT files of a folder, by name: from its bulk folder, or one folder each."""
+    """The audio and SRT files of a folder, by name: from its bulk folder, or one folder each."""
     bulk = folder / BULK_FOLDER
     if bulk.is_dir():
         return (
@@ -296,7 +296,7 @@ def _pairs_in(folder: Path) -> tuple[dict[str, Path], dict[str, Path]]:
 
 
 def find_lessons(folder: Path) -> tuple[list[Lesson], list[str]]:
-    """The MP3/SRT pairs of a playlist or batch folder, in order, and notes on files left out."""
+    """The audio/SRT pairs of a playlist or batch folder, in order, and notes on files left out."""
     if load_pending(folder / EXTRAS_FOLDER / PENDING_FILE):
         raise WorkflowError(
             "Some files in this folder have not been given their final names yet. "

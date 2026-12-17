@@ -1,4 +1,4 @@
-"""Producing one episode's MP3 and SRT."""
+"""Producing one episode's audio and SRT."""
 
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ def process_episode(
     *,
     pairs_only: bool,
 ) -> dict[str, Any]:
-    """Produce one episode's MP3 and SRT, keeping the source material in extras_dir.
+    """Produce one episode's audio and SRT, keeping the source material in extras_dir.
 
     With pairs_only, the MP3 is placed in deliver_dir only when it has an SRT.
     """

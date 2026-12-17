@@ -181,7 +181,7 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
     output.add_argument(
         "--layout",
         choices=LAYOUTS,
-        help="bulk: one folder of MP3/SRT pairs, ready for LingQ's bulk import; episode: a "
+        help="bulk: one folder of audio/SRT pairs, ready for LingQ's bulk import; episode: a "
         f"folder per episode (default: {CONFIG_FILENAME} setting, else bulk for playlists and "
         "episode for URL lists)",
     )

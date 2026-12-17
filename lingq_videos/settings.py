@@ -27,7 +27,7 @@ DEFAULT_OUTPUT_DIR = "~/Lingq_Videos"
 # What MacWhisper saves. JSON needs Pro and is the only one used with speaker detection.
 TRANSCRIPT_FORMATS = ("json", "srt")
 DEFAULT_FORMAT = "srt"
-# Bulk: one folder of MP3/SRT pairs. Episode: one folder per video.
+# Bulk: one folder of audio/SRT pairs. Episode: one folder per video.
 LAYOUTS = ("bulk", "episode")
 DEFAULT_PLAYLIST_LAYOUT = "bulk"
 DEFAULT_URLS_LAYOUT = "episode"

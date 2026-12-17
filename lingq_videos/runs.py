@@ -361,7 +361,7 @@ def _print_run_summary(folder: Path, options: Options, tally: Tally) -> None:
     print(
         f"\nRun summary:\nFinished: {tally.successes} fully complete; "
         f"{len(tally.failures)} partial/failed{skipped}."
-        f"\nMP3/SRT pairs {pairs}: {tally.pairs}, in {where}"
+        f"\nAudio/SRT pairs {pairs}: {tally.pairs}, in {where}"
     )
     if tally.used_auto:
         print(f"Episodes using automatic captions (see report.json): {len(tally.used_auto)}")
@@ -603,7 +603,7 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     for url, reason in failures:
         print(f"  {url}: {reason}", file=sys.stderr)
     if tally.successes:
-        print("Each episode folder has a matching MP3 and SRT to import into LingQ.")
+        print("Each episode folder has matching audio and SRT files to import into LingQ.")
     if target:
         folders = (f for url in urls for f in video_folders(url, base_dir, folder_suffix(options)))
         lessons = [lesson for f in folders if (lesson := autoupload.video_folder_lesson(f))]

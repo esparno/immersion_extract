@@ -16,15 +16,15 @@ bash install.sh
 immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --language es
 ```
 
-Import the MP3 and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's folder in `~/Lingq_Videos`, into LingQ.
+Import the audio and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's folder in `~/Lingq_Videos`, into LingQ.
 
 ## Features
 
 - Process a YouTube playlist, a podcast show (an Apple Podcasts link or an RSS feed), or a text file of individual episode links that can mix all of these.
-- Get one MP3 and one SRT per episode, with matching names.
+- Get one audio file and one SRT per episode, with matching names.
 - Choose when MacWhisper runs and which transcript is preferred.
 - Works with the free or Pro version of MacWhisper, with your choice of model for each language.
-- Organize output as one folder of MP3/SRT pairs for bulk import, or a folder per video.
+- Organize output as one folder of audio/SRT pairs for bulk import, or a folder per video.
 - Work through long lists in steps with `--limit`.
 - Set your defaults in a `config.ini` file.
 - Regroup short MacWhisper segments into readable timed subtitles without paraphrasing the recognized speech.
@@ -216,7 +216,7 @@ immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID'
 # Try the failed videos again, still 10 at a time
 immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -n 10 --retry
 
-# Put a list of URLs into one folder of MP3/SRT pairs, with a name you choose
+# Put a list of URLs into one folder of audio/SRT pairs, with a name you choose
 immersion-extract --layout bulk --batch-name "Week 1"
 ```
 
@@ -239,7 +239,7 @@ cp config.example.ini config.ini
 | `directory` under `[output]` | Where output goes, including the folder's name | `~/Lingq_Videos` |
 | `playlist` and `urls` under `[limits]` | Most videos to process per run (see `--limit`); omit or use `0` for no limit | No limit |
 | `reverse_playlist`, `reverse_urls` under `[order]` | `yes` to process videos from the last to the first | `no` |
-| `playlist_layout`, `urls_layout` under `[output]` | `bulk` (one folder of matching MP3/SRT pairs) or `episode` (a folder per video) | `bulk` and `episode` |
+| `playlist_layout`, `urls_layout` under `[output]` | `bulk` (one folder of matching audio/SRT pairs) or `episode` (a folder per video) | `bulk` and `episode` |
 | `macwhisper` under `[transcription]` | When to transcribe (below) | `no_manual` |
 | `format` under `[transcription]` | `srt` (works without Pro) or `json` (needs Pro, detects speakers) | `srt` |
 | `default`, or any language code such as `ko`, `fr`, `pt-br`, under `[models]` | MacWhisper model IDs; a language setting wins over `default`, and a regional code such as `pt-br` uses the `pt` setting if it has none of its own | The model selected in the app |
@@ -339,11 +339,11 @@ Changing the layout and rerunning treats the videos as new, so they will be down
 
 ### File names
 
-LingQ cuts a lesson's title at 60 bytes, and a letter with an accent takes two bytes (a Korean letter three), so the MP3 and SRT names are kept within 60 bytes. The full titles stay in `episodes.txt` and `info.txt`.
+LingQ cuts a lesson's title at 60 bytes, and a letter with an accent takes two bytes (a Korean letter three), so the audio and SRT names are kept within 60 bytes. The full titles stay in `episodes.txt` and `info.txt`.
 
 **How a name is shortened.** Episodes that share an opening, such as a series name before a `.`, `:`, `|` or ` - `, or the same first three words, are shortened together. What they share is cut down and what tells each episode apart is kept. For example, "Archivo General de los Feminismos en México documentos históricos. Diplomacia y derechos humanos" becomes `Archivo General de los Feminismos. Diplomacia y derechos`. A playlist that mixes several series is handled one series at a time. A title that matches no other loses its end. If two episodes would still get the same name, one gets a number, or its video ID when the titles are identical.
 
-**When files are renamed (bulk layout only).** In a playlist or URL list with the bulk layout, each episode's files are first named from its own title, so they are always short enough to import. When the run ends, the names of all the episodes not yet renamed are worked out together and their files are renamed, with each MP3 and SRT keeping the same name. This is why names can change between the middle and the end of a run.
+**When files are renamed (bulk layout only).** In a playlist or URL list with the bulk layout, each episode's files are first named from its own title, so they are always short enough to import. When the run ends, the names of all the episodes not yet renamed are worked out together and their files are renamed, with each audio file and SRT keeping the same name. This is why names can change between the middle and the end of a run.
 
 - An episode is renamed once. Later runs never rename it again, so a name you have already imported stays the same, even if you add episodes to the playlist.
 - If a run stops partway, the next run finishes the renaming, even when it has no new episodes to process. `Extras/pending_names.json` lists the episodes still waiting.
@@ -355,14 +355,14 @@ An episode with no usable transcript gets no SRT. In playlist mode it is also le
 To import by hand:
 
 1. Switch LingQ to the study language and choose a course.
-2. Import the SRT files with their matching MP3s. Start with one pair and check that the audio and timestamps line up.
+2. Import the SRT files with their matching audio files. Start with one pair and check that the audio and timestamps line up.
 3. Copy titles and URLs from `episodes.txt` or `info.txt` if you want them on the lessons.
 
 Or send a bulk folder to LingQ with the [upload command](#uploading-to-lingq). Nothing is uploaded unless you run it.
 
 ## Uploading to LingQ
 
-The tool can send the MP3/SRT pairs to LingQ as the lessons of a course, the way LingQ's "Lessons in Bulk" page does. There are two ways:
+The tool can send the audio/SRT pairs to LingQ as the lessons of a course, the way LingQ's "Lessons in Bulk" page does. There are two ways:
 
 - **As part of a download run:** add `--upload`, or set `upload_bulk` or `upload_episode` to `yes` under `[lingq]` in `config.ini` (the one for the layout you use). Nothing is uploaded unless you turn it on.
 - **For a folder you already have:** `immersion-extract upload FOLDER`.
