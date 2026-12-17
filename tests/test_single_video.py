@@ -647,6 +647,25 @@ class LanguageRunTests(SingleVideoTestCase):
     def with_info(self, **details):
         self.env["FAKE_INFO"] = json.dumps(details)
 
+    def test_a_video_in_another_language_is_left_out_and_is_not_a_failure(self):
+        self.with_info(language="en")
+
+        result = self.run_script(self.write_urls("both"))  # the exit status is 0
+
+        self.assertIn('SKIPPED: it seems to be in en, not "ko"', result.stdout)
+        self.assertIn("1 left out", result.stdout)
+        self.assertEqual(self.calls("yt-dlp", "--extract-audio"), [])  # no audio was fetched
+        self.assertEqual(self.report("both")["status"], "skipped")
+
+    def test_any_language_processes_the_video_with_a_note(self):
+        self.with_info(language="en")
+
+        result = self.run_script(self.write_urls("both"), "--any-language")
+
+        self.assertIn("seems to be in en", result.stdout)
+        self.assertNotIn("SKIPPED", result.stdout)
+        self.assertEqual(self.report("both")["status"], "complete")
+
     def test_a_missing_language_is_an_error_that_says_how_to_set_it(self):
         (self.script_dir / "config.ini").write_text("[limits]\nurls = 0\n", encoding="utf-8")
 
@@ -699,11 +718,14 @@ class LanguageRunTests(SingleVideoTestCase):
         call = self.calls("mw")[0]
         self.assertEqual(call[call.index("--language") + 1], "por")
 
-    def test_a_mismatched_language_prints_a_warning_but_still_runs(self):
+    def test_a_mismatched_language_is_left_out_and_with_any_language_runs_with_a_warning(self):
         self.with_info(language="ko")
 
-        result = self.run_script(self.write_urls("both"), "--language", "es")
+        left = self.run_script(self.write_urls("both"), "--language", "es")
+        self.assertIn('seems to be in ko, not "es"', left.stdout)
+        self.assertEqual(self.report("both")["status"], "skipped")
 
+        result = self.run_script(self.write_urls("both"), "--language", "es", "--any-language")
         self.assertIn('seems to be in ko, not "es"', result.stdout)
         self.assertEqual(self.report("both")["status"], "complete")
 

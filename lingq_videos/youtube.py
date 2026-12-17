@@ -144,15 +144,20 @@ def spoken_languages(info: dict[str, Any]) -> set[str]:
     return found or {base_language(str(f["language"])) for f in audio if f.get("language")}
 
 
-def language_warning(info: dict[str, Any], profile: LanguageProfile) -> str | None:
-    """A message for when the video's audio seems to be in a different language."""
+def language_mismatch(info: dict[str, Any], profile: LanguageProfile) -> str | None:
+    """What to say when the video's audio seems to be in another language, else None."""
     spoken = spoken_languages(info)
     if not spoken or profile.base in spoken:
         return None
-    return (
-        f'Note: this video seems to be in {", ".join(sorted(spoken))}, not "{profile.code}". '
-        "The transcript may not be in the language you asked for."
-    )
+    return f'seems to be in {", ".join(sorted(spoken))}, not "{profile.code}"'
+
+
+def language_warning(info: dict[str, Any], profile: LanguageProfile) -> str | None:
+    """A note for when the video is processed although its audio seems to be in another language."""
+    mismatch = language_mismatch(info, profile)
+    if not mismatch:
+        return None
+    return f"Note: this video {mismatch}. The transcript may not be in the language you asked for."
 
 
 def download_mp3(url: str, folder: Path, cookies: list[str], filename: str) -> Path:

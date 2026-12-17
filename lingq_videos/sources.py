@@ -71,14 +71,17 @@ class YouTubeSource:
         return youtube.video_id_from_url(url)
 
     def notices(self, info: dict[str, Any], options: Options) -> list[str]:
-        messages = (
-            youtube.language_warning(info, options.profile),
-            youtube.caption_hint(info, options.profile),
-        )
+        # The wrong language is only worth a note when the video is processed anyway.
+        warning = youtube.language_warning(info, options.profile) if options.any_language else None
+        messages = (warning, youtube.caption_hint(info, options.profile))
         return [message for message in messages if message]
 
     def skip_reason(self, info: dict[str, Any], options: Options) -> str | None:
-        return None  # a YouTube video is only warned about (see notices)
+        if options.any_language:
+            return None
+        if mismatch := youtube.language_mismatch(info, options.profile):
+            return f"it {mismatch} (--any-language processes it anyway)"
+        return None
 
     def download_audio(
         self, url: str, info: dict[str, Any], folder: Path, filename: str, options: Options

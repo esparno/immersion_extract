@@ -6,15 +6,16 @@ from unittest import mock
 
 from helpers import ROOT  # noqa: F401  (makes lingq_videos importable)
 
-from lingq_videos import settings, sources, youtube
+from lingq_videos import languages, settings, sources, youtube
 
 COOKIES = ["--cookies-from-browser", "chrome"]
+REAL = languages.resolve_profile("ko")
 PROFILE = object()  # stands in for the run's language profile
 
 
-def options():
+def options(profile=PROFILE, **more):
     return settings.Options(
-        "ko", COOKIES, False, None, "never", ("manual",), "srt", "bulk", profile=PROFILE
+        "ko", COOKIES, False, None, "never", ("manual",), "srt", "bulk", profile=profile, **more
     )
 
 
@@ -94,9 +95,32 @@ class YouTubeSourceTests(unittest.TestCase):
                 mock.patch.object(youtube, "language_warning", return_value=warning) as lang,
                 mock.patch.object(youtube, "caption_hint", return_value=hint) as caption,
             ):
-                self.assertEqual(sources.YOUTUBE.notices({"id": "x"}, options()), expected)
+                self.assertEqual(
+                    sources.YOUTUBE.notices({"id": "x"}, options(any_language=True)), expected
+                )
                 lang.assert_called_once_with({"id": "x"}, PROFILE)
                 caption.assert_called_once_with({"id": "x"}, PROFILE)
+
+    def test_the_wrong_language_is_not_a_note_unless_the_video_is_processed_anyway(self):
+        info = {"id": "x", "language": "en"}
+
+        self.assertEqual(sources.YOUTUBE.notices(info, options(REAL)), [])
+        (note,) = sources.YOUTUBE.notices(info, options(REAL, any_language=True))
+        self.assertIn("seems to be in en", note)
+
+    def test_a_video_in_another_language_is_left_out_unless_asked_for(self):
+        info = {"id": "x", "language": "en"}
+
+        reason = sources.YOUTUBE.skip_reason(info, options(REAL))
+
+        self.assertIn('seems to be in en, not "ko"', reason)
+        self.assertIn("--any-language", reason)
+        self.assertIsNone(sources.YOUTUBE.skip_reason(info, options(REAL, any_language=True)))
+
+    def test_a_video_in_the_right_or_an_unknown_language_is_not_left_out(self):
+        for info in ({"id": "x", "language": "ko"}, {"id": "x"}):
+            with self.subTest(info):
+                self.assertIsNone(sources.YOUTUBE.skip_reason(info, options(REAL)))
 
     def test_captions_are_collected_by_the_youtube_code(self):
         found = object()

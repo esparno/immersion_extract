@@ -153,7 +153,7 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
     transcription.add_argument(
         "--any-language",
         action="store_true",
-        help="Process podcast episodes and shows that seem to be in another language than "
+        help="Process videos, episodes and shows that seem to be in another language than "
         "--language, with a warning, instead of leaving them out",
     )
     transcription.add_argument("--model", help="Use this MacWhisper model ID for this run")
