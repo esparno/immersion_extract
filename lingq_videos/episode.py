@@ -168,7 +168,7 @@ def process_episode(
 ) -> dict[str, Any]:
     """Produce one episode's audio and SRT, keeping the source material in extras_dir.
 
-    With pairs_only, the MP3 is placed in deliver_dir only when it has an SRT.
+    With pairs_only, the audio is placed in deliver_dir only when it has an SRT.
     """
     deliver_dir.mkdir(parents=True, exist_ok=True)
     extras_dir.mkdir(parents=True, exist_ok=True)

@@ -46,11 +46,11 @@ def build_parser() -> argparse.ArgumentParser:
        {prog} upload FOLDER [options]
        {prog} courses [TEXT] [options]""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="YouTube and podcasts → MP3 + timed SRT for LingQ "
+        description="YouTube and podcasts → audio + timed SRT for LingQ "
         "(audio only, no video download).\n"
-        "Each episode becomes an MP3 and an SRT (from the captions or transcript the source has,\n"
-        "or transcribed with MacWhisper) that can be imported into LingQ, or uploaded to a\n"
-        "LingQ course for you.",
+        "Each episode becomes an audio file and an SRT (from the captions or transcript the\n"
+        "source has, or transcribed with MacWhisper) that can be imported into LingQ, or\n"
+        "uploaded to a LingQ course for you.",
         epilog=f"""commands (add --help after either for its options):
   {prog} split FOLDER       split episodes that are too big for LingQ into parts
   {prog} upload FOLDER      send a finished playlist or batch folder to a LingQ course
@@ -66,7 +66,7 @@ examples:
   # a podcast show, from its Apple Podcasts link or its feed address
   {prog} --playlist 'https://podcasts.apple.com/us/podcast/radio-ambulante/id527614348' -l es
 
-  # the episodes listed in a text file (YouTube, Apple Podcasts and MP3 links), one folder each
+  # the episodes listed in a text file (YouTube, Apple Podcasts and audio links), one folder each
   {prog} my_urls.txt --layout episode
 
 Defaults come from {CONFIG_FILENAME} (see config.example.ini); an option given here
@@ -331,11 +331,6 @@ def read_url_entries(path: Path) -> list[tuple[str, str | None]]:
     if not entries:
         raise WorkflowError("The URLs file has no links")
     return entries
-
-
-def read_url_file(path: Path) -> list[str]:
-    """Return the unique links in a file, ignoring blank lines and # comments."""
-    return [link for link, _ in read_url_entries(path)]
 
 
 def main(argv: list[str] | None = None) -> int:
