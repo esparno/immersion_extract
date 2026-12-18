@@ -1,4 +1,4 @@
-"""Running the external programs: yt-dlp, ffmpeg and ffprobe.
+"""Running the external programs: yt-dlp, ffmpeg and ffprobe, and checking they are there.
 
 Other modules call run() as tools.run() so tests can replace it."""
 
@@ -6,9 +6,20 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 
 from .errors import WorkflowError
+
+
+def _failure(message: str, command: list[str]) -> WorkflowError:
+    """The error for a command that failed, with a hint where a missing tool is a likely cause."""
+    if command[0] == "yt-dlp" and not shutil.which("deno"):
+        message += (
+            "\nDeno was not found. If this is a YouTube link, current yt-dlp needs Deno (and "
+            "yt-dlp-ejs) to read YouTube: brew install deno. See Troubleshooting in the README."
+        )
+    return WorkflowError(message)
 
 
 def run(command: list[str], *, capture: bool = False) -> str:
@@ -26,22 +37,28 @@ def run(command: list[str], *, capture: bool = False) -> str:
             )
             if result.returncode:
                 detail = (result.stderr or result.stdout).strip()[-1800:]
-                raise WorkflowError(f"Command failed ({result.returncode}): {detail}")
+                raise _failure(f"Command failed ({result.returncode}): {detail}", command)
             return result.stdout
         result = subprocess.run(command, check=False)
         if result.returncode:
-            raise WorkflowError(f"Command failed ({result.returncode}): {command[0]}")
+            raise _failure(f"Command failed ({result.returncode}): {command[0]}", command)
         return ""
     except FileNotFoundError as exc:
         raise WorkflowError(f"Missing command: {exc.filename}") from exc
 
 
-def ensure_tools() -> None:
-    """Stop early if yt-dlp, ffmpeg or ffprobe is not installed."""
-    missing = [app for app in ("yt-dlp", "ffmpeg", "ffprobe") if not shutil.which(app)]
+# The Homebrew package each tool comes from, for the message that says what to install.
+PACKAGES = {"yt-dlp": "yt-dlp", "ffmpeg": "ffmpeg", "ffprobe": "ffmpeg"}
+
+
+def ensure_tools(needed: Iterable[str]) -> None:
+    """Stop early if one of the tools a run needs is not installed."""
+    missing = sorted({app for app in needed if not shutil.which(app)})
     if missing:
+        packages = sorted({PACKAGES.get(app, app) for app in missing})
         raise WorkflowError(
-            f"Install these tools first: {', '.join(missing)}. Example: brew install yt-dlp ffmpeg"
+            f"Install these tools first: {', '.join(missing)}. "
+            f"Example: brew install {' '.join(packages)}"
         )
 
 

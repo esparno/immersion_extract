@@ -35,6 +35,37 @@ class SourceForTests(unittest.TestCase):
         self.assertEqual(sources.YOUTUBE.name, "youtube")
 
 
+class ToolsNeededTests(unittest.TestCase):
+    YOUTUBE = "https://www.youtube.com/watch?v=abc"
+    APPLE_EPISODE = "https://podcasts.apple.com/us/podcast/x/id123?i=456"
+    APPLE_SHOW = "https://podcasts.apple.com/us/podcast/x/id123"
+    FEED = "https://example.org/feed.xml"
+    AUDIO = "https://example.org/audio/ep.mp3"
+
+    def needed(self, *urls, split=False):
+        return sources.tools_needed(urls, split)
+
+    def test_youtube_needs_all_three(self):
+        self.assertEqual(self.needed(self.YOUTUBE), {"yt-dlp", "ffmpeg", "ffprobe"})
+
+    def test_a_feed_a_show_and_an_audio_link_need_only_ffprobe(self):
+        for url in (self.FEED, self.APPLE_SHOW, self.AUDIO):
+            with self.subTest(url=url):
+                self.assertEqual(self.needed(url), {"ffprobe"})
+
+    def test_an_apple_episode_needs_yt_dlp_to_read_its_page(self):
+        self.assertEqual(self.needed(self.APPLE_EPISODE), {"ffprobe", "yt-dlp"})
+
+    def test_a_list_needs_what_each_link_needs(self):
+        self.assertEqual(
+            self.needed(self.AUDIO, self.APPLE_EPISODE, self.YOUTUBE),
+            {"yt-dlp", "ffmpeg", "ffprobe"},
+        )
+
+    def test_splitting_needs_ffmpeg_too(self):
+        self.assertEqual(self.needed(self.AUDIO, split=True), {"ffprobe", "ffmpeg"})
+
+
 class EpisodeIdTests(unittest.TestCase):
     def test_a_video_link_has_its_id_in_any_form(self):
         for url in (

@@ -7,6 +7,7 @@ doesn't care which kind it is. The sources are YouTube and podcasts.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -29,6 +30,9 @@ class Source(Protocol):
 
     def list_show(self, url: str, options: Options) -> Show:
         """A show's details and episodes, in the order they should be processed."""
+
+    def tools_needed(self, url: str) -> set[str]:
+        """The programs that must be installed to process a link (an episode, or a show)."""
 
     def episode_id(self, url: str) -> str | None:
         """The ID of the episode a link points to, or None if the link isn't an episode's."""
@@ -73,6 +77,9 @@ class YouTubeSource:
     def episode_id(self, url: str) -> str | None:
         return youtube.video_id_from_url(url)
 
+    def tools_needed(self, url: str) -> set[str]:
+        return {"yt-dlp", "ffmpeg", "ffprobe"}  # yt-dlp finds the video; ffmpeg makes the MP3
+
     def notices(self, info: dict[str, Any], options: Options) -> list[str]:
         # The wrong language is only worth a note when the video is processed anyway.
         warning = youtube.language_warning(info, options.profile) if options.any_language else None
@@ -116,6 +123,12 @@ def source_for(url: str) -> Source:
 def source_for_info(info: dict[str, Any], url: str) -> Source:
     """The source an episode came from, which its own details say (its link may be a web page)."""
     return podcast.PODCAST if info.get("source") == podcast.NAME else source_for(url)
+
+
+def tools_needed(urls: Iterable[str], split: bool) -> set[str]:
+    """The programs a run needs: what each link's source needs, and ffmpeg to split."""
+    needed = {tool for url in urls for tool in source_for(url).tools_needed(url)}
+    return needed | {"ffmpeg", "ffprobe"} if split else needed
 
 
 def episode_id(url: str) -> str | None:

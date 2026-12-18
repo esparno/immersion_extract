@@ -39,12 +39,14 @@ Import the audio and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's 
 | --- | --- |
 | macOS | Platform. The launcher script works in bash or zsh |
 | Python 3.10+ | Main script; standard library only, no pip requirements for this project |
-| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | YouTube metadata, audio and captions |
-| [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`) | Audio/subtitle conversion and audio duration checks |
-| [Deno](https://deno.com/) and `yt-dlp-ejs` | YouTube JavaScript challenge support in current yt-dlp releases |
-| [MacWhisper](https://macwhisper.com/) with CLI (`mw`), free or Pro | Local speech recognition |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | YouTube videos and playlists, and Apple Podcasts episode links. Not needed for podcast shows or direct audio links |
+| [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`) | `ffprobe` measures every episode's length. `ffmpeg` makes the audio of YouTube videos and splits long episodes. Both come in one package |
+| [Deno](https://deno.com/) and `yt-dlp-ejs` | YouTube only: JavaScript challenge support in current yt-dlp releases |
+| [MacWhisper](https://macwhisper.com/) with CLI (`mw`), free or Pro | Local speech recognition, for episodes with no captions or transcript of their own. Not needed with `macwhisper = never` |
 | Downloaded MacWhisper model | Transcription in the selected language |
 | Supported browser (optional) | YouTube authentication; Chrome is the default |
+
+The run checks the tools it needs before it starts, and says which are missing. The `upload` and `courses` commands need none of them; `split` needs `ffmpeg` and `ffprobe`.
 
 Windows and Linux are not supported by the current MacWhisper workflow.
 
@@ -78,6 +80,8 @@ If you use [Homebrew](https://brew.sh/):
 ```bash
 brew install python yt-dlp ffmpeg deno
 ```
+
+For podcasts only, `brew install python ffmpeg` is enough: no yt-dlp or Deno.
 
 If you install yt-dlp through another package manager, ensure the JavaScript challenge solver (`yt-dlp-ejs`) is also installed and available to that installation. See the [official yt-dlp EJS setup guide](https://github.com/yt-dlp/yt-dlp/wiki/EJS). Deno is detected automatically by current yt-dlp releases when available on `PATH`.
 
@@ -499,7 +503,7 @@ brew update
 brew upgrade yt-dlp deno
 ```
 
-Check that the JavaScript runtime and EJS solver are available; see the [yt-dlp EJS guide](https://github.com/yt-dlp/yt-dlp/wiki/EJS). Test a failing video by itself, with diagnostics enabled:
+Check that the JavaScript runtime and EJS solver are available (when Deno isn't installed, a failing yt-dlp says so); see the [yt-dlp EJS guide](https://github.com/yt-dlp/yt-dlp/wiki/EJS). Test a failing video by itself, with diagnostics enabled:
 
 ```bash
 yt-dlp --ignore-config --no-playlist --cookies-from-browser chrome \
@@ -517,7 +521,7 @@ For a public video, repeat without `--cookies-from-browser chrome` to isolate au
 
 ### `Missing command` or MacWhisper fails
 
-Confirm the dependencies in the installation section, especially `mw version`. Check the model ID, downloaded model, the `format` setting (`json` needs Pro) and CLI permissions. A missing or failing MacWhisper CLI is reported when transcription is attempted; the initial tool check only covers yt-dlp, ffmpeg and ffprobe.
+Confirm the dependencies in the installation section, especially `mw version`. A run says at the start if `mw` isn't installed: it stops when `macwhisper = always` and otherwise goes on, and each episode that needs transcribing then fails with the same message. Check the model ID, downloaded model, the `format` setting (`json` needs Pro) and CLI permissions. A missing or failing MacWhisper CLI is reported when transcription is attempted; the initial tool check only covers yt-dlp, ffmpeg and ffprobe.
 
 ### Missing manual or automatic captions
 

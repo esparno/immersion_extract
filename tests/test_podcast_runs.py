@@ -773,6 +773,80 @@ class UrlListRunTests(PodcastRunTestCase):
         self.assertEqual(len(list(bulk.glob("*.mp3"))), 3)
 
 
+class ToolRequirementTests(PodcastRunTestCase):
+    """A podcast needs no yt-dlp or ffmpeg, so a run without them still works."""
+
+    def setUp(self):
+        super().setUp()
+        bin_dir = self.root / "bin"
+        for tool in ("yt-dlp", "ffmpeg"):
+            (bin_dir / tool).unlink()
+        self.env["PATH"] = f"{bin_dir}:/usr/bin:/bin"  # no real yt-dlp or ffmpeg either
+
+    def test_a_feed_runs_without_yt_dlp_and_ffmpeg(self):
+        self.run_script("--pl", self.feed)
+
+        self.assertEqual(len(self.stems()), 3)
+
+    def test_a_direct_audio_link_runs_without_them_too(self):
+        urls = self.root / "urls.txt"
+        urls.write_text(f"{self.host.url}/audio/ep1.mp3\n")
+
+        self.run_script(urls)
+
+    def test_splitting_needs_ffmpeg_and_says_so_before_anything_is_downloaded(self):
+        result = self.run_script("--pl", self.feed, "--split", expect=2)
+
+        self.assertIn("Install these tools first: ffmpeg", result.stderr)
+        self.assertEqual(self.audio_requests(), [])
+
+    def remove_mw(self):
+        (self.root / "bin" / "mw").unlink()
+
+    def test_without_mw_always_stops_the_run_before_anything_is_downloaded(self):
+        self.remove_mw()
+
+        result = self.run_script("--pl", self.feed, "--macwhisper", "always", expect=2)
+
+        self.assertIn("'mw' isn't installed", result.stderr)
+        self.assertIn("macwhisper = always needs it", result.stderr)
+        self.assertEqual(self.audio_requests(), [])
+
+    def test_without_mw_other_modes_go_on_with_a_note_and_each_episode_says_why_it_failed(self):
+        self.remove_mw()
+
+        result = self.run_script("--pl", self.feed, expect=1)
+
+        self.assertIn("Note: MacWhisper's command-line tool 'mw' isn't installed", result.stdout)
+        self.assertIn("will fail", result.stdout)
+        self.assertIn("so this episode can't be transcribed", result.stderr)
+
+    def test_without_mw_there_is_no_note_when_transcribing_is_off(self):
+        self.remove_mw()
+
+        result = self.run_script("--pl", self.feed, "--macwhisper", "never", expect=1)
+
+        self.assertNotIn("isn't installed", result.stdout)
+
+    def test_with_mw_there_is_no_note(self):
+        result = self.run_script("--pl", self.feed)
+
+        self.assertNotIn("isn't installed", result.stdout)
+
+    def test_a_youtube_link_needs_yt_dlp_and_ffmpeg(self):
+        result = self.run_script(self.write_urls("both"), expect=2)
+
+        self.assertIn("Install these tools first: ffmpeg, yt-dlp", result.stderr)
+
+    def test_an_apple_episode_link_needs_yt_dlp(self):
+        urls = self.root / "urls.txt"
+        urls.write_text(f"{APPLE_SHOW}?i=1000999\n")
+
+        result = self.run_script(urls, expect=2)
+
+        self.assertIn("Install these tools first: yt-dlp", result.stderr)
+
+
 class CounterTests(PodcastRunTestCase):
     """The [n/total] in front of each episode counts the episodes the run works on."""
 

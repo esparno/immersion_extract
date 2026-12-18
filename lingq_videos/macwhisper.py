@@ -11,11 +11,37 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 from .errors import ProRequiredError, WorkflowError
 from .files import is_valid_file
 from .subtitles import NO_CLEANUP, Cleanup, Cue, parse_macwhisper_json, parse_srt
+
+
+MISSING = (
+    "MacWhisper's command-line tool 'mw' isn't installed (see \"Set up MacWhisper\" in the README)"
+)
+
+
+def check_installed(modes: Iterable[str]) -> None:
+    """Say so at the start of a run if `mw` is missing and the run may need it.
+
+    With "always" every new episode needs it, so the run stops. With a mode that transcribes
+    only some episodes it may never be needed, so the run goes on with a note.
+    """
+    modes = set(modes)
+    if shutil.which("mw") or modes <= {"never"}:
+        return
+    if "always" in modes:
+        raise WorkflowError(
+            f"{MISSING}, and macwhisper = always needs it. Install it, or use --macwhisper "
+            "no_manual or never."
+        )
+    print(
+        f"Note: {MISSING}. Episodes with no captions or transcript of their own will fail.",
+        flush=True,
+    )
 
 
 def read_transcript(path: Path, cleanup: Cleanup = NO_CLEANUP) -> list[Cue]:
@@ -65,7 +91,7 @@ def transcribe(mp3: Path, output: Path, model: str | None, language: str) -> Non
     Speaker detection is requested only for JSON.
     """
     if not shutil.which("mw"):
-        raise WorkflowError("MacWhisper CLI 'mw' is required to transcribe")
+        raise WorkflowError(f"{MISSING}, so this episode can't be transcribed")
     tmp = output.with_suffix(f".partial{output.suffix}")
     tmp.unlink(missing_ok=True)
     try:

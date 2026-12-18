@@ -309,6 +309,11 @@ class PodcastSource:
         show.info = {"id": link.show_id, "title": feed.title, "language": feed.language}
         return show
 
+    def tools_needed(self, url: str) -> set[str]:
+        # Feeds and audio links need no yt-dlp or ffmpeg: only an Apple episode page is read by
+        # yt-dlp, and the audio is kept as it comes. ffprobe measures every episode.
+        return {"ffprobe", "yt-dlp"} if kind_of(url) == "apple-episode" else {"ffprobe"}
+
     def get_info(self, url: str, options: Options) -> dict[str, Any]:
         kind = kind_of(url)
         if kind == "apple-episode":

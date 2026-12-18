@@ -411,15 +411,63 @@ class TranscriptErrorTests(unittest.TestCase):
 
 
 class ToolTests(TempDirTestCase):
-    def test_missing_tools_are_named(self):
+    def test_only_the_tools_a_run_needs_are_checked(self):
         with (
             patch("shutil.which", return_value=None),
             self.assertRaises(errors.WorkflowError) as caught,
         ):
-            tools.ensure_tools()
+            tools.ensure_tools(["ffprobe", "yt-dlp"])
 
-        for tool in ("yt-dlp", "ffmpeg", "ffprobe"):
-            self.assertIn(tool, str(caught.exception))
+        message = str(caught.exception)
+        self.assertIn("ffprobe, yt-dlp", message)
+        self.assertNotIn("ffmpeg,", message)
+        self.assertTrue(message.endswith("brew install ffmpeg yt-dlp"))
+
+    def test_nothing_is_said_when_the_tools_are_there(self):
+        with patch("shutil.which", return_value="/usr/bin/x"):
+            tools.ensure_tools(["ffprobe", "yt-dlp", "ffmpeg"])
+            tools.ensure_tools([])
+
+    def failing_tool(self, name, path):
+        """A program of this name that always fails, with `path` as the only place to look."""
+        tool = self.dir / name
+        tool.write_text("#!/bin/sh\nexit 1\n")
+        tool.chmod(0o755)
+        return patch.dict("os.environ", {"PATH": f"{self.dir}:{path}"})
+
+    def test_a_failing_yt_dlp_without_deno_says_deno_may_be_the_cause(self):
+        with (
+            self.failing_tool("yt-dlp", "/usr/bin:/bin"),
+            self.assertRaisesRegex(errors.WorkflowError, "Deno was not found") as caught,
+        ):
+            tools.run(["yt-dlp"])
+
+        self.assertIn("brew install deno", str(caught.exception))
+        with (
+            self.failing_tool("yt-dlp", "/usr/bin:/bin"),
+            self.assertRaisesRegex(errors.WorkflowError, "Deno was not found"),
+        ):
+            tools.run(["yt-dlp"], capture=True)
+
+    def test_a_failing_yt_dlp_with_deno_installed_has_no_such_hint(self):
+        (self.dir / "deno").write_text("#!/bin/sh\n")
+        (self.dir / "deno").chmod(0o755)
+        with (
+            self.failing_tool("yt-dlp", "/usr/bin:/bin"),
+            self.assertRaises(errors.WorkflowError) as caught,
+        ):
+            tools.run(["yt-dlp"])
+
+        self.assertNotIn("Deno", str(caught.exception))
+
+    def test_another_failing_tool_gets_no_deno_hint(self):
+        with (
+            self.failing_tool("ffmpeg", "/usr/bin:/bin"),
+            self.assertRaises(errors.WorkflowError) as caught,
+        ):
+            tools.run(["ffmpeg"])
+
+        self.assertNotIn("Deno", str(caught.exception))
 
     def test_failing_and_missing_commands_are_reported(self):
         with self.assertRaisesRegex(errors.WorkflowError, "Command failed .3"):
@@ -462,7 +510,7 @@ class ToolTests(TempDirTestCase):
     def test_macwhisper_failures_are_reported(self):
         with (
             patch("shutil.which", return_value=None),
-            self.assertRaisesRegex(errors.WorkflowError, "required"),
+            self.assertRaisesRegex(errors.WorkflowError, "isn.t installed"),
         ):
             macwhisper.transcribe(self.dir / "a.mp3", self.dir / "a.srt", None, "es")
         with self.assertRaisesRegex(errors.WorkflowError, "no transcript"):

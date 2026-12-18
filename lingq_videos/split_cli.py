@@ -75,7 +75,7 @@ def split_command(argv: list[str]) -> int:
     """Run the split command; return the exit status."""
     args = build_split_parser().parse_args(argv)
     try:
-        ensure_tools()
+        ensure_tools(("ffmpeg", "ffprobe"))
         settings = load_settings(PROJECT_DIR / CONFIG_FILENAME)
         folder = find_folder(args.folder, args.output_dir or settings.output_dir)
         megabytes = args.max_mb if args.max_mb is not None else settings.max_audio_mb

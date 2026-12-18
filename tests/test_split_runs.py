@@ -147,6 +147,19 @@ class SplitCommandTests(SplitTestCase):
 
         self.assertIn("is not a folder made by a playlist, batch or URL-list run", result.stderr)
 
+    def test_it_needs_ffmpeg_but_not_yt_dlp(self):
+        self.make_big(["Uno"], big=["Uno"])
+        bin_dir = self.root / "bin"
+        (bin_dir / "yt-dlp").unlink()
+        self.env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+        self.split("--max-mb", "0.00006")  # works without yt-dlp
+
+        (bin_dir / "ffmpeg").unlink()
+        result = self.split("--max-mb", "0.00006", expect=2)
+
+        self.assertIn("Install these tools first: ffmpeg", result.stderr)
+        self.assertNotIn("yt-dlp", result.stderr)
+
     def test_a_folder_that_does_not_exist_is_refused(self):
         result = self.command_line("split", self.root / "Nada", expect=2)
 

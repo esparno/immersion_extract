@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from . import macwhisper, sources
 from .errors import WorkflowError
 from .languages import TESTED_LANGUAGES, resolve_profile
 from .lingq_api import find_api_key
@@ -344,7 +345,6 @@ def main(argv: list[str] | None = None) -> int:
         return courses_command(argv[1:])
     args = build_parser().parse_args(argv)
     try:
-        ensure_tools()
         if args.playlist and args.urls is not None:
             raise WorkflowError("Use either a URL-list file or --playlist/--pl, not both")
         settings = load_settings(PROJECT_DIR / CONFIG_FILENAME)
@@ -406,6 +406,10 @@ def main(argv: list[str] | None = None) -> int:
             ),
             split=_split_choices(args, settings, layout),
         )
+        links = urls or [args.playlist]
+        ensure_tools(sources.tools_needed(links, options.split.enabled))
+        kinds = {sources.source_for(link).name for link in links}
+        macwhisper.check_installed(options.source_choices[kind].macwhisper for kind in kinds)
         if profile.base not in TESTED_LANGUAGES:
             print(
                 f"Note: only {' and '.join(TESTED_LANGUAGES)} have been tested; "
