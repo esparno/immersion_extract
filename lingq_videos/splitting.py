@@ -329,7 +329,6 @@ def split_episode(
                     {
                         "audio": audio.name,
                         "audio_bytes": size,
-                        "limit_bytes": limit,
                         "parts": [
                             {"title": p.title, "audio": p.audio.name, "subtitles": p.subtitles.name}
                             for p in parts

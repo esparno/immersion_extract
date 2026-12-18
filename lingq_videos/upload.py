@@ -458,7 +458,7 @@ def make_plan(
                 (
                     lesson.title,
                     f"{lesson.size / MIB:.0f} MB is more than one request may hold "
-                    f"({request_bytes / MIB:.0f} MB)",
+                    f"({request_bytes / MIB:.0f} MB; the split command makes it into parts)",
                 )
             )
         else:

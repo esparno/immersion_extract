@@ -1,7 +1,6 @@
 """Tests for splitting episodes that are too big for LingQ: the command and the download run."""
 
 import json
-import os
 import unittest
 
 from fake_lingq import COURSE_ID, UploadTestCase
@@ -66,13 +65,13 @@ class SplitCommandTests(SplitTestCase):
         self.make_big(["Uno"], big=["Uno"])
         self.split("--max-mb", "0.00006")
         before = self.bulk_names()
-        self.calls_before = len(self.calls("ffmpeg"))
+        cuts = len(self.calls("ffmpeg"))
 
         result = self.split("--max-mb", "0.00006")
 
         self.assertIn("Nothing to split.", result.stdout)
         self.assertEqual(self.bulk_names(), before)
-        self.assertEqual(len(self.calls("ffmpeg")), self.calls_before)
+        self.assertEqual(len(self.calls("ffmpeg")), cuts)
 
     def test_the_audio_is_copied_not_re_encoded(self):
         self.make_big(["Uno"], big=["Uno"])
@@ -210,7 +209,6 @@ class UploadAfterSplitTests(SplitTestCase):
             result.stdout,
         )
         self.assertIn("Dos", result.stdout)
-        os.remove(self.folder / "LingQ_Bulk_Import" / "Uno.mp3")
 
 
 class DownloadRunTests(SplitTestCase):
@@ -239,7 +237,7 @@ class DownloadRunTests(SplitTestCase):
         self.assertIn(f"  Split: {STEM} (2 parts)", result.stdout)
         self.assertLess(result.stdout.index("Run summary:"), result.stdout.index("  Split: "))
 
-    def test_the_setting_turns_it_on_and_no_split_turns_it_off(self):
+    def test_the_setting_turns_it_on(self):
         self.write_config(split={"max_audio_mb": LIMIT, "split_bulk": "yes"})
 
         on = self.run_script("--playlist", PLAYLIST_URL)
