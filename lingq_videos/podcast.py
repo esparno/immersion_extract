@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -165,6 +166,24 @@ def _feed_transcript(
     return (found[form], form) if form else None
 
 
+TAG_BYTES = 256 * 1024  # how much of the start of a file is read to look for its title
+
+
+def _tagged_title(url: str, suffix: str) -> str | None:
+    """The title in a file's own tags, found in its first bytes; None if there isn't one.
+
+    This never fails an episode: a file that can't be read this way just keeps its file name.
+    """
+    try:
+        start = fetch.get_start(url, TAG_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            sample = Path(directory) / f"start{suffix}"
+            sample.write_bytes(start)
+            return tools.audio_title(sample)
+    except (WorkflowError, OSError):
+        return None
+
+
 def _refuse_markup(start: bytes) -> None:
     """Refuse a file that begins like a web page, a feed or JSON: audio never does.
 
@@ -295,7 +314,7 @@ class PodcastSource:
         if kind == "apple-episode":
             return self._apple_episode_info(url)
         if kind in ("audio", "other"):
-            return self._audio_info(url)
+            return self._audio_info(url, options)
         raise WorkflowError(f"That link is not a podcast episode: {url}")
 
     def _apple_episode_info(self, url: str) -> dict[str, Any]:
@@ -330,14 +349,16 @@ class PodcastSource:
             "transcripts": [],
         }
 
-    def _audio_info(self, url: str) -> dict[str, Any]:
-        """A direct link to an audio file: the file's name is all we know of it."""
+    def _audio_info(self, url: str, options: Options) -> dict[str, Any]:
+        """A direct link to an audio file. Its title is the one given with the link in the URL
+        list, else the one in the file's own tags, else the file's name."""
         url_path = parse.unquote(parse.urlsplit(url).path)
-        name = Path(url_path).stem
+        suffix = ".m4a" if url_path.lower().endswith(".m4a") else ".mp3"
+        title = options.url_titles.get(url) or _tagged_title(url, suffix)
         return {
             "source": NAME,
             "id": short_code(_clean_audio_link(url)),
-            "title": clean_title(name.replace("_", " "), "Episode"),
+            "title": clean_title(title or Path(url_path).stem.replace("_", " "), "Episode"),
             "webpage_url": url,
             "audio_url": url,
             "audio_type": "audio/x-m4a" if url_path.lower().endswith(".m4a") else "audio/mpeg",

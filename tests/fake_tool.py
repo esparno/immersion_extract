@@ -16,6 +16,7 @@ Environment switches for simulating failures:
     FAKE_AUDIO_FAIL                audio downloads fail for links containing this text
     FAKE_MW_LONG                   MacWhisper returns one overlong segment
     FAKE_MW_NO_PRO                 JSON export is refused, as without MacWhisper Pro
+    FAKE_AUDIO_TITLE               the title tag every audio file has
 """
 
 import json
@@ -199,7 +200,10 @@ def main():
     elif name == "mw":
         macwhisper(args)
     elif name == "ffprobe":
-        print("4.8")
+        if "format_tags=title" in args:
+            print(os.environ.get("FAKE_AUDIO_TITLE", ""))  # the tag of the file, if a test sets one
+        else:
+            print("4.8")
     elif name == "ffmpeg":
         ffmpeg(args)
     else:

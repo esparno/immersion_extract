@@ -146,6 +146,7 @@ class Options:
     rebuild: bool = False  # process videos an earlier run finished again, using what is saved
     episode_list: str = "auto"  # where a podcast's episode list comes from: auto, apple or rss
     source_choices: dict[str, SourceChoices] = field(default_factory=dict)  # by source name
+    url_titles: dict[str, str] = field(default_factory=dict)  # titles given with links in a list
     reverse: bool = False  # process the videos last to first
     profile: LanguageProfile = None  # type: ignore[assignment]  # set from the language
     upload: UploadChoices = UploadChoices()

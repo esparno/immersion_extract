@@ -80,7 +80,8 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         type=Path,
         default=None,
         help=f"A text file with one episode link per line: YouTube videos, Apple Podcasts "
-        "episodes or links to audio files (any other address), mixed if you like "
+        "episodes or links to audio files (any other address), mixed if you like; a link to "
+        "audio can be followed by ' | A title' to name it "
         f"(default: {URLS_FILE} beside this script). Not used with --playlist",
     )
     what.add_argument(
@@ -310,22 +311,30 @@ def default_urls_file() -> Path:
     return current
 
 
-def read_url_file(path: Path) -> list[str]:
-    """Return the unique links in a file, ignoring blank lines and # comments."""
+def read_url_entries(path: Path) -> list[tuple[str, str | None]]:
+    """Return the unique links in a file, each with the title given after " | " (or None),
+    ignoring blank lines and # comments."""
     if not path.is_file():
         raise WorkflowError(f"URLs file not found: {path}")
-    urls: list[str] = []
+    entries: list[tuple[str, str | None]] = []
     for line in path.read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        if not line.startswith(("https://", "http://")):
+        link, _, title = line.partition(" |")
+        link = link.strip()
+        if not link.startswith(("https://", "http://")):
             raise WorkflowError(f"Expected a web link to an episode, got: {line[:100]}")
-        if line not in urls:
-            urls.append(line)
-    if not urls:
+        if link not in [known for known, _ in entries]:
+            entries.append((link, " ".join(title.split()) or None))
+    if not entries:
         raise WorkflowError("The URLs file has no links")
-    return urls
+    return entries
+
+
+def read_url_file(path: Path) -> list[str]:
+    """Return the unique links in a file, ignoring blank lines and # comments."""
+    return [link for link, _ in read_url_entries(path)]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -370,7 +379,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.batch_name and (args.playlist or layout != "bulk"):
             raise WorkflowError("--batch-name only applies to a URL list with the bulk layout")
         # Read the inputs before creating anything, so a bad file fails cleanly.
-        urls = [] if args.playlist else read_url_file(args.urls or default_urls_file())
+        entries = [] if args.playlist else read_url_entries(args.urls or default_urls_file())
+        urls = [link for link, _ in entries]
         options = Options(
             language=language,
             profile=profile,
@@ -393,6 +403,7 @@ def main(argv: list[str] | None = None) -> int:
             episode_list=args.episode_list
             or settings.sources.get("podcast", SourceSettings()).episode_list
             or "auto",
+            url_titles={link: title for link, title in entries if title},
             reverse=reverse,
             upload=_upload_choices(
                 args, settings, layout, has_group=bool(args.playlist) or layout == "bulk"
