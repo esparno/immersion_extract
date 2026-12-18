@@ -204,7 +204,6 @@ class Tally:
     def record(self, episode: dict[str, str], result: dict[str, Any]) -> None:
         """Count one finished episode."""
         if result["status"] == "skipped":
-            self.processed -= 1  # a skipped episode doesn't use up the --limit
             self.left_out.append(
                 {
                     "id": episode.get("id"),
@@ -230,20 +229,31 @@ class Tally:
             self.used_auto.append(episode["title"])
 
 
+def is_skipped(done: bool, options: Options) -> bool:
+    """True if an episode an earlier run finished is skipped: --rebuild and --force redo it."""
+    return done and not (options.force or options.rebuild)
+
+
+def run_total(pending: int, options: Options) -> int:
+    """How many episodes a run will work on: those not skipped, up to the limit."""
+    return min(pending, options.limit) if options.limit else pending
+
+
 def choose_action(
-    tally: Tally, options: Options, label: str, done: bool, name: str, upload_status: str = ""
+    tally: Tally, options: Options, done: bool, name: str, upload_status: str = ""
 ) -> str:
     """Decide whether to "skip" this video, "stop" the run, or "run" it.
 
-    A video an earlier run already finished is skipped (unless --rebuild or --force) and
-    doesn't count toward the limit. With --limit, the run stops once that many videos have
-    been processed. The skip line says how the video's upload stands when uploading is on
+    A video an earlier run already finished is skipped (unless --rebuild or --force); it is
+    not counted and has no number. Every other video is counted as it is started, whether it
+    ends up done, failed or left out. With --limit, the run stops once that many have been
+    started. The skip line says how the video's upload stands when uploading is on
     ("upload complete" or "not uploaded").
     """
-    if done and not (options.force or options.rebuild):
+    if is_skipped(done, options):
         tally.skipped += 1
         status = f", {upload_status}" if upload_status else ""
-        print(f"{label} Skipped download{status}: {name}")
+        print(f"Skipped download{status}: {name}")
         return "skip"
     if options.limit and tally.processed >= options.limit:
         print(f"Reached --limit {options.limit}; run again to continue.")
@@ -274,9 +284,27 @@ def _split_videos(folders: list[Path], options: Options) -> splitting.SplitResul
     return splitting.split_video_folders(folders, options.split.max_bytes)
 
 
+def _is_done(saved: dict[str, Any], options: Options) -> bool:
+    """True if an earlier run finished (or left out) the episode with this saved report."""
+    return already_processed(
+        saved,
+        options.language,
+        options.retry,
+        only_complete=not options.limit,
+        recheck_left_out=options.recheck_left_out,
+    )
+
+
+def _episodes_to_do(
+    episodes: list[dict[str, str]], folder: Path, names: dict[str, str], options: Options
+) -> int:
+    """How many episodes of a playlist or batch this run will start, before any limit."""
+    saved = (saved_episode_report(folder, options.layout, names, e) for e in episodes)
+    return sum(1 for report in saved if not is_skipped(_is_done(report, options), options))
+
+
 def _check_episode(
     episode: dict[str, str],
-    label: str,
     folder: Path,
     names: dict[str, str],
     options: Options,
@@ -285,13 +313,7 @@ def _check_episode(
 ) -> str:
     """Decide what to do with an episode of a playlist or batch (see choose_action)."""
     saved = saved_episode_report(folder, options.layout, names, episode)
-    done = already_processed(
-        saved,
-        options.language,
-        options.retry,
-        only_complete=not options.limit,
-        recheck_left_out=options.recheck_left_out,
-    )
+    done = _is_done(saved, options)
     video_id = episode.get("id") or sources.episode_id(episode["url"])
     stem = names.get(video_id or "")
     split_into = _split_titles(folder, options, stem)
@@ -299,7 +321,7 @@ def _check_episode(
     name = str(saved.get("title") or episode["title"])
     if saved.get("status") == "skipped":
         name += f" (left out earlier: {saved.get('skip_reason')})"
-    action = choose_action(tally, options, label, done, name, status)
+    action = choose_action(tally, options, done, name, status)
     if action == "skip":
         # Keep the title and link we already know, rather than the placeholders.
         episode["title"] = str(saved.get("title") or episode["title"])
@@ -457,15 +479,15 @@ def process_collection(
     tally = Tally()
     # The list written for you stays in playlist order; only the processing order changes.
     ordered = episodes[::-1] if options.reverse else episodes
-    for index, episode in enumerate(ordered, 1):
-        label = f"[{index}/{len(episodes)}]"
-        action = _check_episode(episode, label, folder, names, options, tally, contents)
+    total = run_total(_episodes_to_do(episodes, folder, names, options), options)
+    for episode in ordered:
+        action = _check_episode(episode, folder, names, options, tally, contents)
         if action == "skip":
             continue
         if action == "stop":
             break
         tally.processed += 1
-        print(f"{label} {episode['title']}", flush=True)
+        print(f"[{tally.processed}/{total}] {episode['title']}", flush=True)
         result = _process_one(
             episode, folder, names, names_file, known_info or {}, pending, pending_file, options
         )
@@ -595,9 +617,9 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     failures = []
     left_out: list[tuple[str, str]] = []
     ordered = urls[::-1] if options.reverse else urls
-    for i, url in enumerate(ordered, 1):
-        label = f"[{i}/{len(urls)}]"
-        done = already_processed_url(
+
+    def is_done(url: str) -> bool:
+        return already_processed_url(
             url,
             base_dir,
             options.language,
@@ -606,18 +628,20 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
             only_complete=not options.limit,
             recheck_left_out=options.recheck_left_out,
         )
+
+    total = run_total(sum(1 for u in urls if not is_skipped(is_done(u), options)), options)
+    for url in ordered:
         status = autoupload.upload_status(contents, sources.episode_id(url), None)
-        action = choose_action(tally, options, label, done, url, status)
+        action = choose_action(tally, options, is_done(url), url, status)
         if action == "skip":
             continue
         if action == "stop":
             break
         tally.processed += 1
-        print(label, flush=True)
+        print(f"[{tally.processed}/{total}]", flush=True)
         try:
             result = process_video(url, base_dir, options)
             if result["status"] == "skipped":
-                tally.processed -= 1
                 left_out.append((url, result.get("skip_reason", "")))
                 continue
             if result["status"] != "complete":

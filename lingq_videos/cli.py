@@ -98,7 +98,8 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         type=int,
         metavar="COUNT",
         help="Process at most COUNT new episodes this run, so the next run continues where this "
-        "one stopped (episodes an earlier run finished are skipped and don't count). "
+        "one stopped (episodes an earlier run finished are skipped and don't count; an episode "
+        "that is left out does count). "
         f"0 means no limit (default: {CONFIG_FILENAME} setting, else no limit)",
     )
     what.add_argument(
