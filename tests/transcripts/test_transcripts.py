@@ -9,8 +9,8 @@ import helpers  # noqa: F401  (puts the project root on sys.path)
 from helpers import profile_for
 
 from immersion_extract import errors, files
-from immersion_extract.transcripts import grouping, macwhisper, quality, subtitles
 from immersion_extract.sources import youtube
+from immersion_extract.transcripts import grouping, macwhisper, quality, subtitles
 
 
 def cue(start, end, text, speaker=None):

@@ -2,9 +2,9 @@
 
 from fake_podcast import episode
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
+from podcast_case import APPLE_SHOW, OLDEST_FIRST, PodcastRunTestCase
 
 from immersion_extract.sources import podcast_links
-from podcast_case import APPLE_SHOW, OLDEST_FIRST, PodcastRunTestCase
 
 
 class FeedRunTests(PodcastRunTestCase):

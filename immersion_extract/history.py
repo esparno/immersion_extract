@@ -17,9 +17,9 @@ from .files import (
     save_text_atomic,
     slug,
 )
-from .transcripts.languages import same_language
 from .naming.names import shorten_title, tagged_name
 from .run_options import Options
+from .transcripts.languages import same_language
 
 # Files that only the previous layout created. A video's title can't produce them, so they
 # tell an old folder apart from a new one that happens to have a similar name.

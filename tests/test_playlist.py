@@ -8,11 +8,9 @@ from unittest.mock import patch
 
 from helpers import FakeToolsTestCase
 
-from immersion_extract import limits
+from immersion_extract import errors, history, limits, run_options, runs
 from immersion_extract.naming import names as naming
-from immersion_extract import errors, history, runs, run_options
 from immersion_extract.sources import youtube
-
 
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLTEST123"
 # The first episode keeps the plain title and is the only one with manual captions.

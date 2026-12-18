@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..errors import WorkflowError
 from ..files import MIB

@@ -18,7 +18,6 @@ from ..errors import ProRequiredError, WorkflowError
 from ..files import is_valid_file
 from .subtitles import NO_CLEANUP, Cleanup, Cue, parse_macwhisper_json, parse_srt
 
-
 MISSING = (
     "MacWhisper's command-line tool 'mw' isn't installed (see \"Set up MacWhisper\" in the README)"
 )

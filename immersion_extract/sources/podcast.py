@@ -7,6 +7,16 @@ an MP3 or M4A file. Only MP3 and M4A audio is supported for now.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib import parse
+
+from .. import tools
+from ..errors import SkipEpisode, WorkflowError
+from ..files import clean_title, is_valid_file, save_text_atomic
+from ..transcripts.subtitles import parse_srt, vtt_to_srt
+from . import apple, feeds, fetch
 from .podcast_checks import (
     M4A_TYPES,
     PREVIEW_WORDS,
@@ -28,17 +38,6 @@ from .podcast_info import (
     tagged_title,
 )
 from .podcast_links import NAME, clean_audio_link, kind_of, short_code
-
-import json
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
-from urllib import parse
-
-from . import apple, feeds, fetch
-from .. import tools
-from ..errors import SkipEpisode, WorkflowError
-from ..files import clean_title, is_valid_file, save_text_atomic
-from ..transcripts.subtitles import parse_srt, vtt_to_srt
 from .shows import Show
 
 if TYPE_CHECKING:

@@ -8,13 +8,13 @@ import sys
 from pathlib import Path
 
 from .. import limits
-from ..lingq import api, course_target, reading, models, planning, upload
+from ..config_ini import CONFIG_FILENAME, PROJECT_DIR, load_settings
 from ..errors import WorkflowError
 from ..files import MIB
+from ..lingq import api, course_target, models, planning, reading, upload
 from ..lingq.api import find_api_key
-from ..config_ini import CONFIG_FILENAME, PROJECT_DIR, load_settings
-from .common import command_name, language_argument
 from ..lingq.upload import Target
+from .common import command_name, language_argument
 
 
 def _prog(command: str) -> str:

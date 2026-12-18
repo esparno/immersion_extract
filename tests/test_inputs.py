@@ -5,8 +5,8 @@ import os
 import signal
 import subprocess
 import sys
-import time
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,12 +14,20 @@ from unittest.mock import patch
 import helpers
 from helpers import profile_for
 
-from immersion_extract import limits
-from immersion_extract.transcripts import quality, grouping, languages, macwhisper, subtitles
+from immersion_extract import (
+    config_ini,
+    counting,
+    errors,
+    files,
+    history,
+    limits,
+    run_options,
+    tools,
+)
 from immersion_extract.commands import urls
-from immersion_extract import errors, files, tools, counting, history, config_ini, run_options
 from immersion_extract.naming import names as naming
 from immersion_extract.sources import youtube
+from immersion_extract.transcripts import grouping, languages, macwhisper, quality, subtitles
 
 
 def options_for(language, config):

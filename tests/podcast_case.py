@@ -4,7 +4,6 @@ from fake_lingq import UploadTestCase
 from fake_podcast import FakePodcastHost, episode
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
 
-
 APPLE_SHOW = "https://podcasts.apple.com/us/podcast/mi-podcast/id647849954"
 
 

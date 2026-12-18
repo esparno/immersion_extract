@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field, replace
+
 from .config_ini import (
     DEFAULT_MACWHISPER,
     PODCAST_MACWHISPER_MODES,
@@ -9,15 +11,12 @@ from .config_ini import (
     Settings,
     SourceSettings,
 )
-
-from dataclasses import dataclass, field, replace
-
 from .files import MIB
+from .limits import DEFAULT_MAX_AUDIO_MB
 from .transcripts.languages import (
     LanguageProfile,
     default_profile,
 )
-from .limits import DEFAULT_MAX_AUDIO_MB
 
 
 @dataclass(frozen=True)

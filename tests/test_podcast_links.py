@@ -1,9 +1,9 @@
 """End-to-end tests: episode links in a list, which can mix YouTube, Apple and audio."""
 
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
+from podcast_case import APPLE_SHOW, PodcastRunTestCase
 
 from immersion_extract.sources import podcast_links
-from podcast_case import APPLE_SHOW, PodcastRunTestCase
 
 
 class UrlListRunTests(PodcastRunTestCase):

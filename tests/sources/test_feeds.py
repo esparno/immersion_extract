@@ -4,8 +4,8 @@ import unittest
 
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
 
-from immersion_extract.sources import feeds
 from immersion_extract.errors import WorkflowError
+from immersion_extract.sources import feeds
 
 FEED = """<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"

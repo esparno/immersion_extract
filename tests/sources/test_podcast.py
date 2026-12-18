@@ -12,9 +12,9 @@ from unittest import mock
 from fake_podcast import FakePodcastHost, episode
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
 
-from immersion_extract.sources import apple, podcast, podcast_checks, podcast_info, podcast_links
-from immersion_extract import sources, tools, run_options
+from immersion_extract import run_options, sources, tools
 from immersion_extract.errors import SkipEpisode, WorkflowError
+from immersion_extract.sources import apple, podcast, podcast_checks, podcast_info, podcast_links
 
 APPLE_SHOW = "https://podcasts.apple.com/us/podcast/mi-podcast/id647849954"
 APPLE_EPISODE = APPLE_SHOW + "?i=1000806903095"

@@ -5,11 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .. import splitting
-from .. import sources
-from ..naming import names as naming
-from ..sources import youtube
-from .. import limits
+from .. import limits, sources, splitting
 from ..errors import WorkflowError
 from ..files import (
     AUDIO_SUFFIXES,
@@ -19,7 +15,9 @@ from ..files import (
     read_saved_json,
     safe_name,
 )
+from ..naming import names as naming
 from ..naming.renaming import PENDING_FILE, load_pending
+from ..sources import youtube
 from .models import Lesson
 
 

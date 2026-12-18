@@ -2,18 +2,10 @@
 
 from __future__ import annotations
 
-from .command_line import build_parser
-
 import argparse
 import sys
 
-from ..transcripts import macwhisper
 from .. import sources
-from ..errors import WorkflowError
-from ..transcripts.languages import TESTED_LANGUAGES, resolve_profile
-from ..lingq.api import find_api_key
-from ..runs import process_playlist, process_url_batch
-from ..url_runs import process_url_list
 from ..config_ini import (
     CONFIG_FILENAME,
     PROJECT_DIR,
@@ -21,12 +13,19 @@ from ..config_ini import (
     SourceSettings,
     load_settings,
 )
-from ..run_options import Options, SplitChoices, UploadChoices, source_choices
-from .split_cli import split_command
+from ..errors import WorkflowError
 from ..limits import limit_bytes
+from ..lingq.api import find_api_key
+from ..run_options import Options, SplitChoices, UploadChoices, source_choices
+from ..runs import process_playlist, process_url_batch
 from ..tools import ensure_tools
-from .urls import default_urls_file, read_url_entries
+from ..transcripts import macwhisper
+from ..transcripts.languages import TESTED_LANGUAGES, resolve_profile
+from ..url_runs import process_url_list
+from .command_line import build_parser
+from .split_cli import split_command
 from .upload_cli import courses_command, upload_command
+from .urls import default_urls_file, read_url_entries
 
 
 def _upload_choices(

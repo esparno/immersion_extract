@@ -6,12 +6,12 @@ import re
 import unicodedata
 from dataclasses import replace
 
-from ..naming import names as naming
-from ..sources import youtube
 from .. import limits
 from ..files import (
     MIB,
 )
+from ..naming import names as naming
+from ..sources import youtube
 from .api import CourseLesson
 from .models import ALREADY_THERE, Lesson, MissingLink, UploadPlan
 

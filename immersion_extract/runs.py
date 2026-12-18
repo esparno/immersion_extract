@@ -6,9 +6,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .lingq import autoupload, reading
-from . import splitting
-from . import sources
+from . import sources, splitting
+from .counting import Tally, choose_action, is_skipped, run_total
 from .episode import process_episode
 from .errors import ProRequiredError, WorkflowError
 from .files import (
@@ -24,10 +23,6 @@ from .files import (
     utc_now,
     write_json,
 )
-from .transcripts.languages import same_language
-from .naming.renaming import PENDING_FILE, finalize_names, load_pending
-from .run_options import Options
-from .counting import Tally, choose_action, is_skipped, run_total
 from .history import (
     OLD_PLAYLIST_MARKERS,
     already_processed,
@@ -39,6 +34,10 @@ from .history import (
     saved_episode_report,
     write_episode_list,
 )
+from .lingq import autoupload, reading
+from .naming.renaming import PENDING_FILE, finalize_names, load_pending
+from .run_options import Options
+from .transcripts.languages import same_language
 
 
 def _split_titles(folder: Path, options: Options, stem: str | None) -> list[str] | None:

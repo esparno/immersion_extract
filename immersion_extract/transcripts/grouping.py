@@ -8,7 +8,6 @@ from ..errors import WorkflowError
 from .languages import LanguageProfile
 from .subtitles import Cue, validate_cues
 
-
 # Readable subtitles, not one-word chunks. A long, continuous utterance is still split at the
 # limits of the language (see languages.py). They only shape the subtitles: recognized words
 # are never removed or rewritten.

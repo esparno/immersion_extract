@@ -9,9 +9,9 @@ from ..config_ini import (
     CONFIG_FILENAME,
     DEFAULT_MACWHISPER,
     DEFAULT_OUTPUT_DIR,
+    EPISODE_LISTS,
     LAYOUTS,
     MACWHISPER_MODES,
-    EPISODE_LISTS,
 )
 from .common import command_name, language_argument, priority_argument
 from .urls import URLS_FILE

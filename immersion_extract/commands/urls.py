@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..errors import WorkflowError
 from ..config_ini import PROJECT_DIR
+from ..errors import WorkflowError
 
 URLS_FILE = "episode_urls.txt"
 OLD_URLS_FILE = "youtube_urls.txt"  # what the list was called before podcasts

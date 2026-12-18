@@ -5,7 +5,6 @@ import json
 from fake_lingq import COURSE_ID
 from fake_podcast import episode
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
-
 from podcast_case import PodcastRunTestCase
 
 

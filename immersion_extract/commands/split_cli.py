@@ -6,14 +6,13 @@ import argparse
 import sys
 from pathlib import Path
 
-from .. import limits
-from .. import splitting
+from .. import limits, splitting
+from ..config_ini import CONFIG_FILENAME, PROJECT_DIR, load_settings
 from ..errors import WorkflowError
 from ..files import EXTRAS_FOLDER, MIB, read_saved_json
 from ..naming.renaming import PENDING_FILE, load_pending
-from ..config_ini import CONFIG_FILENAME, PROJECT_DIR, load_settings
-from .common import command_name
 from ..tools import ensure_tools
+from .common import command_name
 from .upload_cli import find_folder
 
 

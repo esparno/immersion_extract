@@ -7,8 +7,8 @@ from pathlib import Path
 from fake_podcast import FakePodcastHost, episode
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
 
-from immersion_extract.sources import fetch
 from immersion_extract.errors import WorkflowError
+from immersion_extract.sources import fetch
 
 
 class FetchTests(unittest.TestCase):

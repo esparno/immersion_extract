@@ -10,10 +10,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import api
 from ..errors import WorkflowError
-from .api import RequestTooLargeError
+from . import api
 from .after_import import _after_import
+from .api import RequestTooLargeError
 from .models import ALREADY_THERE, Lesson, Outcome, Result, Target
 from .planning import make_plan
 

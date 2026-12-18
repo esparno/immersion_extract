@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-
-from . import api
 from ..errors import WorkflowError
+from . import api
 from .api import CourseLesson
 from .models import Lesson, MissingLink, Outcome, Result, Target, VideoJob
 from .planning import is_split_part, same_title

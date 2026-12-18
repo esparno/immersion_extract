@@ -11,16 +11,16 @@ from unittest.mock import patch
 from fake_lingq import make_bulk_folder
 
 from immersion_extract import files, limits
+from immersion_extract.errors import WorkflowError
 from immersion_extract.lingq import (
-    api,
     after_import,
+    api,
     course_target,
-    reading,
     models,
     planning,
+    reading,
     upload,
 )
-from immersion_extract.errors import WorkflowError
 from immersion_extract.lingq.api import CourseLesson, NotFoundError
 
 WATCH = "https://www.youtube.com/watch?v="

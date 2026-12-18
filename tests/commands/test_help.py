@@ -7,7 +7,7 @@ from unittest import mock
 
 from helpers import ROOT
 
-from immersion_extract.commands import split_cli, upload_cli, command_line
+from immersion_extract.commands import command_line, split_cli, upload_cli
 
 PROG = "immersion-extract"
 

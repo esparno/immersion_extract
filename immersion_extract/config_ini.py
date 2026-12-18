@@ -7,13 +7,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import WorkflowError
+from .limits import limit_bytes
 from .transcripts.languages import (
     LANGUAGE_RE,
     LanguageSettings,
     language_code,
     parse_language_sections,
 )
-from .limits import limit_bytes
 
 # The folder holding config.ini and episode_urls.txt.
 PROJECT_DIR = Path(__file__).resolve().parent.parent

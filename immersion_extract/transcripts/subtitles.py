@@ -9,7 +9,6 @@ from typing import Any, TypedDict
 
 from ..errors import WorkflowError
 
-
 SRT_TIME_RE = re.compile(
     r"^(\d{2,}):(\d{2}):(\d{2})[,\.](\d{3})\s*-->\s*"
     r"(\d{2,}):(\d{2}):(\d{2})[,\.](\d{3})(?:\s+.*)?$"

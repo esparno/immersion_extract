@@ -57,8 +57,8 @@ speaker_labels = 화자
 
 def profile_for(code):
     """The language profile for a code, with the baseline settings above."""
-    from immersion_extract.transcripts.languages import resolve_profile
     from immersion_extract.config_ini import load_settings
+    from immersion_extract.transcripts.languages import resolve_profile
 
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "config.ini"

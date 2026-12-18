@@ -5,14 +5,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import api
-from ..naming import names as naming
 from .. import limits
 from ..errors import WorkflowError
 from ..files import (
     EXTRAS_FOLDER,
     read_saved_json,
 )
+from ..naming import names as naming
+from . import api
 from .api import NotFoundError
 from .models import Target
 

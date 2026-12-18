@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from fake_lingq import KEY, UploadTestCase, parse_multipart
 
-from immersion_extract.lingq import api, models, upload
 from immersion_extract.errors import WorkflowError
+from immersion_extract.lingq import api, models, upload
 
 
 class UploadKeyTests(UploadTestCase):

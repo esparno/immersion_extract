@@ -2,7 +2,6 @@
 
 from helpers import FakeToolsTestCase
 
-
 STEM = "Mi Historia 오늘의 이야기"
 
 

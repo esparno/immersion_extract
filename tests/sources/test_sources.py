@@ -6,9 +6,9 @@ from unittest import mock
 
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
 
-from immersion_extract.transcripts import languages
-from immersion_extract import sources, run_options
+from immersion_extract import run_options, sources
 from immersion_extract.sources import youtube
+from immersion_extract.transcripts import languages
 
 COOKIES = ["--cookies-from-browser", "chrome"]
 REAL = languages.resolve_profile("ko")

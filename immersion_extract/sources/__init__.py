@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from . import youtube, podcast, podcast_links
+from . import podcast, podcast_links, youtube
 from .shows import Show
 
 if TYPE_CHECKING:

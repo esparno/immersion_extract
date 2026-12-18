@@ -5,9 +5,9 @@ from pathlib import Path
 from fake_lingq import COURSE_ID
 from fake_podcast import episode
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
+from podcast_case import APPLE_SHOW, PodcastRunTestCase
 
 from immersion_extract.lingq import api, reading
-from podcast_case import APPLE_SHOW, PodcastRunTestCase
 
 
 class M4ARunTests(PodcastRunTestCase):

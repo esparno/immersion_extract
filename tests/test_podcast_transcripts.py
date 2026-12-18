@@ -4,9 +4,7 @@ import json
 
 from fake_podcast import episode
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
-
 from podcast_case import APPLE_SHOW, PodcastRunTestCase
-
 
 SRT = (
     "1\n00:00:00,000 --> 00:00:02,000\nHola a todos\n\n"

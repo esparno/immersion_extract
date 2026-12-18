@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from ..config_ini import parse_priority
-
 import argparse
 import os
+
+from ..config_ini import parse_priority
 from ..transcripts.languages import language_code
 
 

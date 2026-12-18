@@ -6,9 +6,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .lingq import autoupload
-from . import splitting
-from . import sources
+from . import sources, splitting
+from .counting import Tally, choose_action, is_skipped, run_total
 from .episode import process_episode
 from .errors import ProRequiredError, WorkflowError
 from .files import (
@@ -20,9 +19,6 @@ from .files import (
     save_text_atomic,
     slug,
 )
-from .naming.names import shorten_title
-from .run_options import Options
-from .counting import Tally, choose_action, is_skipped, run_total
 from .history import (
     OLD_VIDEO_MARKERS,
     already_processed_url,
@@ -30,6 +26,9 @@ from .history import (
     check_layout,
     folder_suffix,
 )
+from .lingq import autoupload
+from .naming.names import shorten_title
+from .run_options import Options
 
 
 def process_video(url: str, base_dir: Path, options: Options) -> dict[str, Any]:

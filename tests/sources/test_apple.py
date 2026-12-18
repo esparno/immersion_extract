@@ -7,8 +7,8 @@ from unittest import mock
 from fake_podcast import FakePodcastHost, episode
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
 
-from immersion_extract.sources import apple
 from immersion_extract.errors import WorkflowError
+from immersion_extract.sources import apple
 
 
 class ParseLinkTests(unittest.TestCase):

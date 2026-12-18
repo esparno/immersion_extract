@@ -10,12 +10,10 @@ from unittest import mock
 
 import helpers  # noqa: F401  (puts the project root on sys.path)
 
-from immersion_extract import limits
-from immersion_extract.naming import names
-from immersion_extract import splitting
-from immersion_extract import tools
+from immersion_extract import limits, splitting, tools
 from immersion_extract.errors import WorkflowError
 from immersion_extract.files import MIB
+from immersion_extract.naming import names
 from immersion_extract.splitting import Episode
 from immersion_extract.transcripts.subtitles import parse_srt
 

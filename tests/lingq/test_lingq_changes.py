@@ -8,10 +8,10 @@ from unittest import mock
 
 from fake_lingq import COURSE_ID, TWO_PER_REQUEST, UploadTestCase
 
-from immersion_extract.lingq import after_import, models, planning, upload
-from immersion_extract.sources import youtube
 from immersion_extract.errors import WorkflowError
+from immersion_extract.lingq import after_import, models, planning, upload
 from immersion_extract.lingq.api import CourseLesson
+from immersion_extract.sources import youtube
 
 WATCH = "https://www.youtube.com/watch?v="
 

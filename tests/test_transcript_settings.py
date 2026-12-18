@@ -4,7 +4,6 @@ import json
 import tempfile
 from pathlib import Path
 
-
 from single_video_case import STEM, VTT, SingleVideoTestCase
 
 

@@ -7,7 +7,6 @@ from typing import Any
 from ..errors import WorkflowError
 from .subtitles import Cue, parse_srt
 
-
 # Checks on the finished transcript.
 MAX_LESSON_WORDS = 6000  # above this, LingQ may split the lesson
 MIN_AUDIO_TO_CHECK_MS = 60_000  # shorter audio isn't checked for a missing start or end
