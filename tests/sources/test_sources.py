@@ -7,7 +7,7 @@ from unittest import mock
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
 
 from immersion_extract.transcripts import languages
-from immersion_extract import settings, sources
+from immersion_extract import sources, run_options
 from immersion_extract.sources import youtube
 
 COOKIES = ["--cookies-from-browser", "chrome"]
@@ -16,7 +16,7 @@ PROFILE = object()  # stands in for the run's language profile
 
 
 def options(profile=PROFILE, **more):
-    return settings.Options(
+    return run_options.Options(
         "ko", COOKIES, False, None, "never", ("manual",), "srt", "bulk", profile=profile, **more
     )
 

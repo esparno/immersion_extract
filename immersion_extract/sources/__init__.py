@@ -11,12 +11,12 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from . import podcast, youtube
+from . import youtube, podcast, podcast_links
 from .shows import Show
 
 if TYPE_CHECKING:
     from ..episode import Transcripts
-    from ..settings import Options
+    from ..run_options import Options
 
 
 @runtime_checkable
@@ -117,7 +117,7 @@ YOUTUBE = YouTubeSource()
 
 def source_for(url: str) -> Source:
     """The source a link belongs to: a podcast link, or else YouTube, as ever."""
-    return podcast.PODCAST if podcast.kind_of(url) else YOUTUBE
+    return podcast.PODCAST if podcast_links.kind_of(url) else YOUTUBE
 
 
 def source_for_info(info: dict[str, Any], url: str) -> Source:

@@ -61,7 +61,7 @@ class InstallTests(FakeToolsTestCase):
 
     def test_changes_to_the_code_apply_without_reinstalling(self):
         self.install()
-        cli = self.script_dir / "immersion_extract" / "commands" / "cli.py"
+        cli = self.script_dir / "immersion_extract" / "commands" / "command_line.py"
         source = cli.read_text(encoding="utf-8")
         self.assertIn("audio only, no video download", source)
         cli.write_text(source.replace("audio only, no video download", "EDITED TEXT"))

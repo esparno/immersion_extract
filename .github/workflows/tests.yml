@@ -16,11 +16,11 @@ jobs:
         # test file must be in exactly one group: tests/test_workflow.py checks this.
         group:
           - name: single videos
-            modules: test_single_video test_inputs commands.test_launcher commands.test_install
+            modules: test_single_video test_transcript_settings test_url_lists test_inputs commands.test_launcher commands.test_install
           - name: playlists and podcasts
-            modules: test_podcast_runs test_playlist sources.test_podcast sources.test_feeds sources.test_apple sources.test_fetch sources.test_sources test_split_runs
+            modules: test_podcast_runs test_podcast_shows test_podcast_links test_podcast_transcripts test_podcast_left_out test_playlist sources.test_podcast sources.test_feeds sources.test_apple sources.test_fetch sources.test_sources test_split_runs
           - name: uploads and the rest
-            modules: lingq.test_auto_upload lingq.test_upload lingq.test_lingq_changes lingq.test_lingq_api lingq.test_video_links commands.test_courses lingq.test_upload_plan naming.test_renaming test_config transcripts.test_languages naming.test_names transcripts.test_transcripts commands.test_completion commands.test_help lingq.test_splitting test_workflow
+            modules: lingq.test_auto_upload lingq.test_upload lingq.test_lingq_changes lingq.test_lingq_api lingq.test_video_links commands.test_courses lingq.test_upload_plan naming.test_renaming test_config transcripts.test_languages naming.test_names transcripts.test_transcripts commands.test_completion commands.test_help test_splitting test_workflow
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

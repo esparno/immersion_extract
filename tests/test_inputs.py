@@ -17,7 +17,7 @@ from helpers import profile_for
 from immersion_extract import limits
 from immersion_extract.transcripts import quality, grouping, languages, macwhisper, subtitles
 from immersion_extract.commands import urls
-from immersion_extract import errors, files, settings, tools, counting, history
+from immersion_extract import errors, files, tools, counting, history, config_ini, run_options
 from immersion_extract.naming import names as naming
 from immersion_extract.sources import youtube
 
@@ -27,8 +27,8 @@ def options_for(language, config):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "config.ini"
         path.write_text(config, encoding="utf-8")
-        profile = languages.resolve_profile(language, settings.load_settings(path).languages)
-    return settings.Options(
+        profile = languages.resolve_profile(language, config_ini.load_settings(path).languages)
+    return run_options.Options(
         language, [], False, None, "never", ("manual",), "srt", "bulk", profile=profile
     )
 
@@ -274,11 +274,13 @@ class SavedStateTests(TempDirTestCase):
             history.check_layout(self.dir, history.OLD_PLAYLIST_MARKERS)
 
     def options(self, **more):
-        return settings.Options("ko", [], False, None, "never", ("manual",), "srt", "bulk", **more)
+        return run_options.Options(
+            "ko", [], False, None, "never", ("manual",), "srt", "bulk", **more
+        )
 
     def test_the_skip_and_limit_rules_are_the_same_for_every_kind_of_run(self):
         options = self.options(limit=2)
-        forced = settings.Options(
+        forced = run_options.Options(
             "ko", [], True, None, "never", ("manual",), "srt", "bulk", limit=2
         )
         tally = counting.Tally()
@@ -308,7 +310,7 @@ class SavedStateTests(TempDirTestCase):
         self.assertEqual(counting.choose_action(tally, rebuild, True, "b"), "stop")
 
     def test_a_forced_run_without_a_limit_skips_nothing(self):
-        forced = settings.Options("ko", [], True, None, "never", ("manual",), "srt", "bulk")
+        forced = run_options.Options("ko", [], True, None, "never", ("manual",), "srt", "bulk")
 
         self.assertEqual(counting.choose_action(counting.Tally(), forced, True, "a"), "run")
 
@@ -341,7 +343,7 @@ class SavedStateTests(TempDirTestCase):
             ({"rebuild": True}, False),  # --rebuild goes through the skip rule instead
         ):
             with self.subTest(more):
-                forced = settings.Options(
+                forced = run_options.Options(
                     "ko", [], False, None, "never", ("manual",), "srt", "bulk", **more
                 )
                 self.assertEqual(forced.recheck_left_out, expected)

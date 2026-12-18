@@ -10,7 +10,7 @@ from helpers import FakeToolsTestCase
 
 from immersion_extract import limits
 from immersion_extract.naming import names as naming
-from immersion_extract import errors, settings, history, runs
+from immersion_extract import errors, history, runs, run_options
 from immersion_extract.sources import youtube
 
 
@@ -364,7 +364,7 @@ class PlaylistNamingTests(unittest.TestCase):
 
     def test_refuses_to_mix_languages_in_one_playlist_folder(self):
         info = {"id": "PLTEST123", "title": "Renamed Playlist"}
-        options = settings.Options("es", [], False, None, "never", ("manual",), "srt", "bulk")
+        options = run_options.Options("es", [], False, None, "never", ("manual",), "srt", "bulk")
         entries = [{"id": "abc", "title": "Episode", "url": "https://youtube.com/watch?v=abc"}]
 
         with tempfile.TemporaryDirectory() as td:

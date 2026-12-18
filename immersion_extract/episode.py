@@ -22,7 +22,8 @@ from .files import (
 )
 from .transcripts.grouping import count_overlong_cues, group_macwhisper_cues
 from .transcripts.languages import LanguageProfile, same_language
-from .settings import TRANSCRIPT_FORMATS, Options
+from .config_ini import TRANSCRIPT_FORMATS
+from .run_options import Options
 from .transcripts.subtitles import Cue, render_srt
 
 

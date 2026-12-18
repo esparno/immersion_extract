@@ -7,7 +7,7 @@ from unittest import mock
 
 from helpers import ROOT
 
-from immersion_extract.commands import cli, split_cli, upload_cli
+from immersion_extract.commands import split_cli, upload_cli, command_line
 
 PROG = "immersion-extract"
 
@@ -25,7 +25,7 @@ class HelpTests(unittest.TestCase):
         patched.start()
         self.addCleanup(patched.stop)
         self.parsers = {
-            "main": cli.build_parser(),
+            "main": command_line.build_parser(),
             "split": split_cli.build_split_parser(),
             "upload": upload_cli.build_upload_parser(),
             "courses": upload_cli.build_courses_parser(),
@@ -105,7 +105,7 @@ class HelpTests(unittest.TestCase):
             with self.subTest(command=name):
                 self.assertNotIn("python3 -m", parser.format_help())
         with mock.patch.dict(os.environ, {"IMMERSION_EXTRACT_COMMAND": "other-name"}):
-            self.assertIn("other-name upload FOLDER", cli.build_parser().format_help())
+            self.assertIn("other-name upload FOLDER", command_line.build_parser().format_help())
             self.assertIn("usage: other-name split", split_cli.build_split_parser().format_usage())
             self.assertIn(
                 "usage: other-name upload", upload_cli.build_upload_parser().format_usage()

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from helpers import ROOT
 
-from immersion_extract.commands import cli, split_cli, upload_cli
+from immersion_extract.commands import split_cli, upload_cli, command_line
 
 COMPLETION = ROOT / "completions" / "_immersion-extract"
 BASH_COMPLETION = ROOT / "completions" / "immersion-extract.bash"
@@ -44,7 +44,7 @@ def options_of(parser):
 
 class CompletionFileTests(unittest.TestCase):
     PARSERS = {
-        "_immersion-extract": cli.build_parser,
+        "_immersion-extract": command_line.build_parser,
         "_immersion-extract-split": split_cli.build_split_parser,
         "_immersion-extract-upload": upload_cli.build_upload_parser,
         "_immersion-extract-courses": upload_cli.build_courses_parser,
@@ -65,7 +65,7 @@ class CompletionFileTests(unittest.TestCase):
                 )
 
     def test_fixed_choices_are_all_listed_on_their_option(self):
-        for action in cli.build_parser()._actions:
+        for action in command_line.build_parser()._actions:
             if not action.choices or not action.option_strings:
                 continue
             option = max(action.option_strings, key=len)
@@ -111,7 +111,7 @@ def values_of(parser):
 
 class BashCompletionFileTests(unittest.TestCase):
     PARSERS = {
-        "main": cli.build_parser,
+        "main": command_line.build_parser,
         "split": split_cli.build_split_parser,
         "upload": upload_cli.build_upload_parser,
         "courses": upload_cli.build_courses_parser,
@@ -133,7 +133,7 @@ class BashCompletionFileTests(unittest.TestCase):
 
     def test_fixed_choices_are_all_listed_on_their_option(self):
         text = text_of(BASH_COMPLETION)
-        for action in cli.build_parser()._actions:
+        for action in command_line.build_parser()._actions:
             if not action.choices or not action.option_strings:
                 continue
             option = max(action.option_strings, key=len)

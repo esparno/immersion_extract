@@ -12,13 +12,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import api, splitting, course_target, reading, models, planning, upload
+from . import api, course_target, reading, models, planning, upload
+from .. import splitting
 from ..sources import youtube
 from .. import limits
 from ..errors import WorkflowError
 from ..files import AUDIO_SUFFIXES, EXTRAS_FOLDER, MIB, REPORT_FILE, read_saved_json
 from .api import CourseLesson
-from ..settings import Options
+from ..run_options import Options
 from .upload import Lesson, Target
 
 

@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .lingq import autoupload, splitting, reading
+from .lingq import autoupload, reading
+from . import splitting
 from . import sources
 from .episode import process_episode
 from .errors import ProRequiredError, WorkflowError
@@ -25,7 +26,7 @@ from .files import (
 )
 from .transcripts.languages import same_language
 from .naming.renaming import PENDING_FILE, finalize_names, load_pending
-from .settings import Options
+from .run_options import Options
 from .counting import Tally, choose_action, is_skipped, run_total
 from .history import (
     OLD_PLAYLIST_MARKERS,

@@ -12,8 +12,8 @@ from unittest import mock
 from fake_podcast import FakePodcastHost, episode
 from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
 
-from immersion_extract.sources import apple, podcast
-from immersion_extract import settings, sources, tools
+from immersion_extract.sources import apple, podcast, podcast_checks, podcast_info, podcast_links
+from immersion_extract import sources, tools, run_options
 from immersion_extract.errors import SkipEpisode, WorkflowError
 
 APPLE_SHOW = "https://podcasts.apple.com/us/podcast/mi-podcast/id647849954"
@@ -21,12 +21,12 @@ APPLE_EPISODE = APPLE_SHOW + "?i=1000806903095"
 
 
 def options(**more):
-    return settings.Options("es", [], False, None, "never", ("manual",), "srt", "bulk", **more)
+    return run_options.Options("es", [], False, None, "never", ("manual",), "srt", "bulk", **more)
 
 
 class FeedTranscriptChoiceTests(unittest.TestCase):
     def pick(self, *transcripts):
-        return podcast._feed_transcript(list(transcripts), options().profile)
+        return podcast_info.feed_transcript(list(transcripts), options().profile)
 
     def test_srt_is_preferred_over_vtt_and_other_formats_are_ignored(self):
         self.assertEqual(
@@ -76,7 +76,7 @@ class KindOfTests(unittest.TestCase):
             ("http://127.0.0.1:8000/anything", "other"),
         ):
             with self.subTest(url=url):
-                self.assertEqual(podcast.kind_of(url), kind)
+                self.assertEqual(podcast_links.kind_of(url), kind)
 
     def test_youtube_links_and_things_that_are_not_web_addresses_are_not_podcast_links(self):
         for url in (
@@ -89,7 +89,7 @@ class KindOfTests(unittest.TestCase):
             "",
         ):
             with self.subTest(url=url):
-                self.assertIsNone(podcast.kind_of(url))
+                self.assertIsNone(podcast_links.kind_of(url))
 
 
 class SourceForTests(unittest.TestCase):
@@ -138,14 +138,14 @@ class ListFeedTests(HostTestCase):
             [e["title"] for e in show.episodes], ["Episodio 1", "Episodio 2", "Episodio 3"]
         )
         self.assertEqual(show.info["title"], "Charlas")
-        self.assertEqual(show.info["id"], podcast.short_code(url))
+        self.assertEqual(show.info["id"], podcast_links.short_code(url))
 
     def test_each_episode_has_a_code_from_its_guid_and_its_audio_address_as_its_link(self):
         url = self.host.add_feed([episode(1)])
 
         (entry,) = self.listed(url)[0].episodes
 
-        self.assertEqual(entry["id"], podcast.short_code("guid-1"))
+        self.assertEqual(entry["id"], podcast_links.short_code("guid-1"))
         self.assertEqual(entry["url"], f"{self.host.url}/audio/ep1.mp3")
         self.assertRegex(entry["id"], r"^[0-9a-f]{8}$")
 
@@ -257,7 +257,9 @@ class ListAppleShowTests(HostTestCase):
         show, _ = self.listed(APPLE_SHOW)
         info = show.details[f"{self.host.url}/audio/ep1.mp3"]
 
-        self.assertEqual(info["id"], podcast.short_code("guid-1"))  # the same code the feed gives
+        self.assertEqual(
+            info["id"], podcast_links.short_code("guid-1")
+        )  # the same code the feed gives
         self.assertEqual((info["title"], info["duration"]), ("Episodio 1", 5))
         self.assertEqual(info["source"], "podcast")
         self.assertEqual(info["series"], "Mi Podcast")
@@ -353,13 +355,13 @@ class EpisodeIdTests(unittest.TestCase):
         self.assertEqual(podcast.PODCAST.episode_id(APPLE_EPISODE), "1000806903095")
         self.assertEqual(
             podcast.PODCAST.episode_id("https://example.org/a.mp3"),
-            podcast.short_code("https://example.org/a.mp3"),
+            podcast_links.short_code("https://example.org/a.mp3"),
         )
 
     def test_any_other_web_address_has_a_code_made_from_it(self):
         self.assertEqual(
             podcast.PODCAST.episode_id("https://example.org/ep?id=7&utm_source=x"),
-            podcast.short_code("https://example.org/ep?id=7"),
+            podcast_links.short_code("https://example.org/ep?id=7"),
         )
 
     def test_other_links_have_none(self):
@@ -555,7 +557,7 @@ class LanguageTests(unittest.TestCase):
     def test_the_same_language_in_another_region_or_an_unknown_language_is_fine(self):
         for written in ("es-MX", "ES", None, ""):
             with self.subTest(written):
-                podcast.check_show_language(written, options())
+                podcast_checks.check_show_language(written, options())
 
     def test_a_language_that_is_not_a_clear_code_counts_as_unknown(self):
         for written in (
@@ -569,12 +571,12 @@ class LanguageTests(unittest.TestCase):
             "-",
         ):
             with self.subTest(written):
-                podcast.check_show_language(written, options())
+                podcast_checks.check_show_language(written, options())
 
     def test_a_clear_code_in_another_language_still_counts_whatever_its_spelling(self):
         for written in ("en", "EN-us", "en_GB", "zh-Hans-CN"):
             with self.subTest(written), self.assertRaisesRegex(WorkflowError, "--any-language"):
-                podcast.check_show_language(written, options())
+                podcast_checks.check_show_language(written, options())
 
     def test_the_warning_is_given_once_for_the_show_not_for_each_episode(self):
         info = {"title": "Episodio 1", "language": "en"}
@@ -583,33 +585,33 @@ class LanguageTests(unittest.TestCase):
 
     def test_a_whole_show_in_another_language_stops_the_run(self):
         with self.assertRaisesRegex(WorkflowError, "--any-language"):
-            podcast.check_show_language("en", options())
+            podcast_checks.check_show_language("en", options())
 
-        podcast.check_show_language("es-ES", options())
-        podcast.check_show_language(None, options())
+        podcast_checks.check_show_language("es-ES", options())
+        podcast_checks.check_show_language(None, options())
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            podcast.check_show_language("en", options(any_language=True))
+            podcast_checks.check_show_language("en", options(any_language=True))
         self.assertIn("processing it anyway", out.getvalue())
 
 
 class ChooseListTests(unittest.TestCase):
     def test_auto_takes_whichever_lists_more_and_a_tie_goes_to_the_feed(self):
-        self.assertEqual(podcast.choose_list("auto", 200, 380), "rss")
-        self.assertEqual(podcast.choose_list("auto", 200, 100), "apple")
-        self.assertEqual(podcast.choose_list("auto", 5, 5), "rss")
+        self.assertEqual(podcast_info.choose_list("auto", 200, 380), "rss")
+        self.assertEqual(podcast_info.choose_list("auto", 200, 100), "apple")
+        self.assertEqual(podcast_info.choose_list("auto", 5, 5), "rss")
 
     def test_a_forced_choice_ignores_the_counts(self):
-        self.assertEqual(podcast.choose_list("apple", 0, 999), "apple")
-        self.assertEqual(podcast.choose_list("rss", 999, 0), "rss")
+        self.assertEqual(podcast_info.choose_list("apple", 0, 999), "apple")
+        self.assertEqual(podcast_info.choose_list("rss", 999, 0), "rss")
 
 
 class ShortCodeTests(unittest.TestCase):
     def test_codes_are_stable_short_and_safe_for_file_names(self):
-        code = podcast.short_code("https://charlashispanas.com/?p=23849")
+        code = podcast_links.short_code("https://charlashispanas.com/?p=23849")
 
-        self.assertEqual(code, podcast.short_code("https://charlashispanas.com/?p=23849"))
+        self.assertEqual(code, podcast_links.short_code("https://charlashispanas.com/?p=23849"))
         self.assertRegex(code, r"^[0-9a-f]{8}$")
-        self.assertNotEqual(code, podcast.short_code("https://charlashispanas.com/?p=23843"))
+        self.assertNotEqual(code, podcast_links.short_code("https://charlashispanas.com/?p=23843"))
 
 
 if __name__ == "__main__":

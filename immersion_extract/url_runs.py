@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .lingq import autoupload, splitting
+from .lingq import autoupload
+from . import splitting
 from . import sources
 from .episode import process_episode
 from .errors import ProRequiredError, WorkflowError
@@ -20,7 +21,7 @@ from .files import (
     slug,
 )
 from .naming.names import shorten_title
-from .settings import Options
+from .run_options import Options
 from .counting import Tally, choose_action, is_skipped, run_total
 from .history import (
     OLD_VIDEO_MARKERS,

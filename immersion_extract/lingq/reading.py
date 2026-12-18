@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import splitting
+from .. import splitting
 from .. import sources
 from ..naming import names as naming
 from ..sources import youtube

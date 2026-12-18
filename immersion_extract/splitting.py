@@ -22,11 +22,11 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..naming import names as naming
-from .. import tools
-from .. import limits
-from ..errors import WorkflowError
-from ..files import (
+from .naming import names as naming
+from . import tools
+from . import limits
+from .errors import WorkflowError
+from .files import (
     AUDIO_SUFFIXES,
     BULK_FOLDER,
     EXTRAS_FOLDER,
@@ -38,7 +38,7 @@ from ..files import (
     save_text_atomic,
     write_json,
 )
-from ..transcripts.subtitles import Cue, parse_srt, render_srt
+from .transcripts.subtitles import Cue, parse_srt, render_srt
 
 PARTS_FOLDER = "parts"
 PARTS_FILE = "parts.json"

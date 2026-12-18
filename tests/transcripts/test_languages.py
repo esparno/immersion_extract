@@ -7,7 +7,7 @@ from pathlib import Path
 import helpers  # noqa: F401  (puts the project root on sys.path)
 from helpers import profile_for
 
-from immersion_extract import errors, settings
+from immersion_extract import errors, config_ini
 from immersion_extract.transcripts import grouping, languages, quality, subtitles
 from immersion_extract.sources import youtube
 
@@ -23,7 +23,7 @@ def load(text):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "config.ini"
         path.write_text(text, encoding="utf-8")
-        return settings.load_settings(path)
+        return config_ini.load_settings(path)
 
 
 class CodeTests(unittest.TestCase):
@@ -409,7 +409,7 @@ class ConfigTests(unittest.TestCase):
                 load(content)
 
     def test_the_example_config_has_the_language_settings_it_describes(self):
-        loaded = settings.load_settings(helpers.ROOT / "config.example.ini")
+        loaded = config_ini.load_settings(helpers.ROOT / "config.example.ini")
 
         self.assertEqual(loaded.language, "es")
         self.assertIn("ja", loaded.languages.no_space)

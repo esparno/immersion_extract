@@ -1,5 +1,6 @@
 """Tests for config.ini."""
 
+import dataclasses
 import shutil
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path
 
 from helpers import ROOT, FakeToolsTestCase
 
-from immersion_extract import errors, settings
+from immersion_extract import config_ini, errors, run_options
 
 
 class ConfigFileTests(unittest.TestCase):
@@ -18,10 +19,10 @@ class ConfigFileTests(unittest.TestCase):
 
     def load(self, content):
         self.config.write_text(content, encoding="utf-8")
-        return settings.load_settings(self.config)
+        return config_ini.load_settings(self.config)
 
     def test_defaults_without_a_config_file(self):
-        loaded = settings.load_settings(self.config)
+        loaded = config_ini.load_settings(self.config)
 
         self.assertEqual(loaded.output_dir, Path.home() / "Lingq_Videos")
         self.assertEqual(loaded.macwhisper, "no_manual")
@@ -30,7 +31,7 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual(loaded.models, {})
 
     def test_splitting_is_off_unless_a_layout_setting_turns_it_on(self):
-        defaults = settings.load_settings(self.config)
+        defaults = config_ini.load_settings(self.config)
         self.assertEqual((defaults.split_bulk, defaults.split_episode), (False, False))
 
         loaded = self.load("[split]\nsplit_bulk = yes\n")
@@ -43,7 +44,7 @@ class ConfigFileTests(unittest.TestCase):
             self.load("[split]\nsplit_bulk = maybe\n")
 
     def test_the_size_over_which_audio_is_split(self):
-        self.assertIsNone(settings.load_settings(self.config).max_audio_mb)
+        self.assertIsNone(config_ini.load_settings(self.config).max_audio_mb)
         self.assertEqual(self.load("[split]\nmax_audio_mb = 100\n").max_audio_mb, 100)
         self.assertEqual(self.load("[split]\nmax_audio_mb = 200\n").max_audio_mb, 200)
 
@@ -59,7 +60,7 @@ class ConfigFileTests(unittest.TestCase):
                 self.load(f"[split]\nmax_audio_mb = {value}\n")
 
     def test_the_lingq_api_key_setting(self):
-        self.assertIsNone(settings.load_settings(self.config).lingq_api_key)
+        self.assertIsNone(config_ini.load_settings(self.config).lingq_api_key)
         self.assertEqual(self.load("[lingq]\napi_key = abc123\n").lingq_api_key, "abc123")
         with self.assertRaises(errors.WorkflowError):
             self.load("[lingq]\napi_key =\n")
@@ -67,7 +68,7 @@ class ConfigFileTests(unittest.TestCase):
             self.load("[lingq]\ntoken = abc\n")
 
     def test_uploading_is_off_unless_a_layout_setting_turns_it_on(self):
-        defaults = settings.load_settings(self.config)
+        defaults = config_ini.load_settings(self.config)
         self.assertEqual((defaults.upload_bulk, defaults.upload_episode), (False, False))
 
         loaded = self.load("[lingq]\nupload_bulk = yes\nupload_episode = no\n")
@@ -80,14 +81,14 @@ class ConfigFileTests(unittest.TestCase):
             self.load("[lingq]\nupload_bulk = maybe\n")
 
     def test_the_example_config_does_not_turn_uploading_on(self):
-        example = settings.load_settings(ROOT / "config.example.ini")
+        example = config_ini.load_settings(ROOT / "config.example.ini")
 
         self.assertEqual((example.upload_bulk, example.upload_episode), (False, False))
         self.assertIsNone(example.lingq_api_key)
 
     def test_source_sections_are_empty_by_default_and_the_example_sets_none(self):
-        self.assertEqual(settings.load_settings(self.config).sources, {})
-        self.assertEqual(settings.load_settings(ROOT / "config.example.ini").sources, {})
+        self.assertEqual(config_ini.load_settings(self.config).sources, {})
+        self.assertEqual(config_ini.load_settings(ROOT / "config.example.ini").sources, {})
 
     def test_each_source_can_set_its_own_macwhisper_priority_and_episode_list(self):
         loaded = self.load(
@@ -96,10 +97,10 @@ class ConfigFileTests(unittest.TestCase):
             "episode_list = RSS\n"
         )
 
-        self.assertEqual(loaded.sources["youtube"], settings.SourceSettings("never", None, None))
+        self.assertEqual(loaded.sources["youtube"], config_ini.SourceSettings("never", None, None))
         self.assertEqual(
             loaded.sources["podcast"],
-            settings.SourceSettings("always", ("manual", "macwhisper"), "rss"),
+            config_ini.SourceSettings("always", ("manual", "macwhisper"), "rss"),
         )
         self.assertEqual(loaded.macwhisper, "no_manual")  # the general settings are untouched
 
@@ -123,12 +124,12 @@ class ConfigFileTests(unittest.TestCase):
             "[sources.podcast]\nmacwhisper = always\n"
         )
 
-        plain = settings.source_choices(loaded, None, None)
-        self.assertEqual(plain["youtube"], settings.SourceChoices("missing_any", ("auto",)))
-        self.assertEqual(plain["podcast"], settings.SourceChoices("always", ("auto",)))
-        flagged = settings.source_choices(loaded, "never", ("macwhisper",))
-        self.assertEqual(flagged["youtube"], settings.SourceChoices("never", ("macwhisper",)))
-        self.assertEqual(flagged["podcast"], settings.SourceChoices("never", ("macwhisper",)))
+        plain = run_options.source_choices(loaded, None, None)
+        self.assertEqual(plain["youtube"], run_options.SourceChoices("missing_any", ("auto",)))
+        self.assertEqual(plain["podcast"], run_options.SourceChoices("always", ("auto",)))
+        flagged = run_options.source_choices(loaded, "never", ("macwhisper",))
+        self.assertEqual(flagged["youtube"], run_options.SourceChoices("never", ("macwhisper",)))
+        self.assertEqual(flagged["podcast"], run_options.SourceChoices("never", ("macwhisper",)))
 
     def test_youtube_may_use_missing_any_and_a_podcast_uses_no_manual_in_its_place(self):
         self.assertEqual(
@@ -139,16 +140,18 @@ class ConfigFileTests(unittest.TestCase):
         )
         loaded = self.load("[transcription]\nmacwhisper = missing_any\n")
 
-        choices = settings.source_choices(loaded, None, None)
+        choices = run_options.source_choices(loaded, None, None)
         self.assertEqual(choices["youtube"].macwhisper, "missing_any")
         self.assertEqual(choices["podcast"].macwhisper, "no_manual")
-        flagged = settings.source_choices(settings.load_settings(self.config), "missing_any", None)
+        flagged = run_options.source_choices(
+            config_ini.load_settings(self.config), "missing_any", None
+        )
         self.assertEqual(flagged["podcast"].macwhisper, "no_manual")
 
     def test_options_use_the_choices_of_the_episodes_source(self):
-        base = settings.Options("es", [], False, None, "no_manual", ("manual",), "srt", "bulk")
-        choices = {"podcast": settings.SourceChoices("always", ("macwhisper", "manual"))}
-        options = settings.replace(base, source_choices=choices)
+        base = run_options.Options("es", [], False, None, "no_manual", ("manual",), "srt", "bulk")
+        choices = {"podcast": run_options.SourceChoices("always", ("macwhisper", "manual"))}
+        options = dataclasses.replace(base, source_choices=choices)
 
         self.assertEqual(options.for_source("podcast").macwhisper, "always")
         self.assertEqual(options.for_source("podcast").priority, ("macwhisper", "manual"))
@@ -156,10 +159,10 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual(options.macwhisper, "no_manual")
 
     def test_the_upload_limit_setting(self):
-        self.assertIsNone(settings.load_settings(self.config).upload_limit)
+        self.assertIsNone(config_ini.load_settings(self.config).upload_limit)
         self.assertEqual(self.load("[limits]\nupload = 3\n").upload_limit, 3)
         self.assertIsNone(self.load("[limits]\nupload = 0\n").upload_limit)
-        self.assertIsNone(settings.load_settings(self.config).upload_request_mb)
+        self.assertIsNone(config_ini.load_settings(self.config).upload_request_mb)
         self.assertEqual(self.load("[limits]\nupload_request_mb = 150\n").upload_request_mb, 150)
         self.assertEqual(self.load("[limits]\nupload_request_mb = 0.5\n").upload_request_mb, 0.5)
         self.assertIsNone(self.load("[limits]\nupload_request_mb = 0\n").upload_request_mb)
@@ -168,7 +171,7 @@ class ConfigFileTests(unittest.TestCase):
                 self.load(f"[limits]\nupload_request_mb = {bad}\n")
 
     def test_limit_settings(self):
-        defaults = settings.load_settings(self.config)
+        defaults = config_ini.load_settings(self.config)
         self.assertEqual((defaults.playlist_limit, defaults.urls_limit), (None, None))
 
         loaded = self.load("[limits]\nplaylist = 10\nurls = 0\n")
@@ -180,7 +183,7 @@ class ConfigFileTests(unittest.TestCase):
                 self.assertIsNone(loaded.playlist_limit)
 
     def test_reverse_settings(self):
-        defaults = settings.load_settings(self.config)
+        defaults = config_ini.load_settings(self.config)
         self.assertEqual((defaults.playlist_reverse, defaults.urls_reverse), (False, False))
 
         loaded = self.load("[order]\nreverse_playlist = Yes\nreverse_urls = no\n")
@@ -188,7 +191,7 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual((loaded.playlist_reverse, loaded.urls_reverse), (True, False))
 
     def test_layout_settings(self):
-        defaults = settings.load_settings(self.config)
+        defaults = config_ini.load_settings(self.config)
         self.assertEqual((defaults.playlist_layout, defaults.urls_layout), ("bulk", "episode"))
 
         loaded = self.load("[output]\nplaylist_layout = Episode\nurls_layout = bulk\n")
@@ -245,7 +248,7 @@ class ConfigFileTests(unittest.TestCase):
     def test_example_file_works_without_macwhisper_pro(self):
         shutil.copyfile(ROOT / "config.example.ini", self.config)
 
-        loaded = settings.load_settings(self.config)
+        loaded = config_ini.load_settings(self.config)
 
         self.assertEqual(loaded.transcript_format, "srt")
         self.assertEqual(loaded.models, {"default": "whisperkit:openai_whisper-small"})

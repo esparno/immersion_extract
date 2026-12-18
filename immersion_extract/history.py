@@ -19,7 +19,7 @@ from .files import (
 )
 from .transcripts.languages import same_language
 from .naming.names import shorten_title, tagged_name
-from .settings import Options
+from .run_options import Options
 
 # Files that only the previous layout created. A video's title can't produce them, so they
 # tell an old folder apart from a new one that happens to have a similar name.

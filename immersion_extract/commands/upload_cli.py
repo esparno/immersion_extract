@@ -12,7 +12,8 @@ from ..lingq import api, course_target, reading, models, planning, upload
 from ..errors import WorkflowError
 from ..files import MIB
 from ..lingq.api import find_api_key
-from ..settings import CONFIG_FILENAME, PROJECT_DIR, command_name, language_argument, load_settings
+from ..config_ini import CONFIG_FILENAME, PROJECT_DIR, load_settings
+from .common import command_name, language_argument
 from ..lingq.upload import Target
 
 

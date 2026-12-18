@@ -17,7 +17,7 @@ def _failure(message: str, command: list[str]) -> WorkflowError:
     if command[0] == "yt-dlp" and not shutil.which("deno"):
         message += (
             "\nDeno was not found. If this is a YouTube link, current yt-dlp needs Deno (and "
-            "yt-dlp-ejs) to read YouTube: brew install deno. See Troubleshooting in the README."
+            "yt-dlp-ejs) to read YouTube: brew install deno. See docs/troubleshooting.md."
         )
     return WorkflowError(message)
 

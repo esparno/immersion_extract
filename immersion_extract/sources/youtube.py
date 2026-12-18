@@ -19,7 +19,7 @@ from ..transcripts.subtitles import parse_srt
 
 if TYPE_CHECKING:
     from ..episode import Transcripts
-    from ..settings import Options
+    from ..run_options import Options
 
 
 # The two kinds of YouTube captions.

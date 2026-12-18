@@ -9,7 +9,7 @@ from fake_lingq import COURSE_ID, UploadTestCase
 
 from immersion_extract.lingq import autoupload, models
 from immersion_extract.lingq.api import CourseLesson
-from immersion_extract.settings import Options, UploadChoices
+from immersion_extract.run_options import Options, UploadChoices
 
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLTEST123"
 PLAYLIST_COURSE = "Korean conversations / 일상"  # the playlist's title, as it is
