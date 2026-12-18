@@ -16,6 +16,7 @@ Environment switches for simulating failures:
     FAKE_AUDIO_FAIL                audio downloads fail for links containing this text
     FAKE_MW_LONG                   MacWhisper returns one overlong segment
     FAKE_MW_NO_PRO                 JSON export is refused, as without MacWhisper Pro
+    FAKE_AUDIO_TITLE               the title tag every audio file has
 """
 
 import json
@@ -173,6 +174,18 @@ def macwhisper(args):
     pathlib.Path(value_after(args, "--output")).write_text(content, encoding="utf-8")
 
 
+def ffmpeg(args):
+    """Act as ffmpeg: a cut (-ss) is as big as its share of the source's 4.8 seconds."""
+    target = pathlib.Path(args[-1])
+    if "-ss" not in args:
+        target.write_bytes(b"FAKE MP3")
+        return
+    source = pathlib.Path(value_after(args, "-i")).read_bytes()
+    start = float(value_after(args, "-ss"))
+    length = float(value_after(args, "-t")) if "-t" in args else 4.8 - start
+    target.write_bytes(source[: max(1, round(len(source) * length / 4.8))])
+
+
 def main():
     """Log the call, then behave like the tool named on the command line."""
     name = pathlib.Path(sys.argv[0]).name
@@ -187,9 +200,12 @@ def main():
     elif name == "mw":
         macwhisper(args)
     elif name == "ffprobe":
-        print("4.8")
+        if "format_tags=title" in args:
+            print(os.environ.get("FAKE_AUDIO_TITLE", ""))  # the tag of the file, if a test sets one
+        else:
+            print("4.8")
     elif name == "ffmpeg":
-        pathlib.Path(args[-1]).write_bytes(b"FAKE MP3")
+        ffmpeg(args)
     else:
         print(f"UNKNOWN TOOL {name}", file=sys.stderr)
         sys.exit(4)

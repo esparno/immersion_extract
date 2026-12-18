@@ -575,7 +575,7 @@ class HelperTests(unittest.TestCase):
             {"status": "complete", "filename_stem": "Mi video", "url": f"{WATCH}abc&list=PLx"}
         )
 
-        lesson = autoupload.video_folder_lesson(folder)
+        [lesson] = autoupload.video_folder_lessons(folder)
 
         self.assertEqual(
             (lesson.title, lesson.audio.name, lesson.subtitles.name, lesson.link),
@@ -585,13 +585,15 @@ class HelperTests(unittest.TestCase):
     def test_an_unfinished_video_folder_is_not_a_lesson(self):
         report = {"status": "complete", "filename_stem": "Mi video", "url": f"{WATCH}abc"}
 
-        self.assertIsNone(
-            autoupload.video_folder_lesson(self.video_folder(report | {"status": "failed"}))
+        self.assertEqual(
+            autoupload.video_folder_lessons(self.video_folder(report | {"status": "failed"})), []
         )
-        self.assertIsNone(
-            autoupload.video_folder_lesson(self.video_folder(report, with_files=False))
+        self.assertEqual(
+            autoupload.video_folder_lessons(self.video_folder(report, with_files=False)), []
         )
-        self.assertIsNone(autoupload.video_folder_lesson(self.video_folder({"status": "complete"})))
+        self.assertEqual(
+            autoupload.video_folder_lessons(self.video_folder({"status": "complete"})), []
+        )
 
     def test_lessons_that_share_a_title_each_get_their_video_id_and_others_are_left_alone(self):
         def lesson(title, video_id):

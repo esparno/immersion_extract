@@ -66,6 +66,28 @@ class UrlFileTests(TempDirTestCase):
             cli.read_url_file(path), ["https://youtube.com/watch?v=a", "https://youtu.be/b"]
         )
 
+    def test_a_title_can_follow_a_link_after_a_bar(self):
+        path = self.write(
+            "urls.txt",
+            "https://example.org/a.mp3 |  Mi  título \nhttps://example.org/b.mp3\n"
+            "https://example.org/c.mp3 | \nhttps://example.org/a.mp3 | Otro\n",
+        )
+
+        self.assertEqual(
+            cli.read_url_entries(path),
+            [
+                ("https://example.org/a.mp3", "Mi título"),
+                ("https://example.org/b.mp3", None),
+                ("https://example.org/c.mp3", None),
+            ],
+        )
+        self.assertEqual(len(cli.read_url_file(path)), 3)
+
+    def test_a_link_with_a_bar_inside_it_is_not_split(self):
+        path = self.write("urls.txt", "https://example.org/a|b.mp3\n")
+
+        self.assertEqual(cli.read_url_entries(path), [("https://example.org/a|b.mp3", None)])
+
     def test_bad_files_are_reported(self):
         paths = [
             self.dir / "missing.txt",

@@ -21,11 +21,11 @@ class AccessDeniedError(WorkflowError):
     """The server wants a login for this address (HTTP 401 or 403)."""
 
 
-def _open(url: str, timeout: float) -> Any:
+def _open(url: str, timeout: float, extra_headers: dict[str, str] | None = None) -> Any:
     """Open an http or https address; failures become WorkflowErrors."""
     if parse.urlsplit(url).scheme not in ("http", "https"):
         raise WorkflowError(f"Not a web address: {url}")
-    request = Request(url, headers={"User-Agent": USER_AGENT})
+    request = Request(url, headers={"User-Agent": USER_AGENT, **(extra_headers or {})})
     try:
         return urlopen(request, timeout=timeout)  # noqa: S310
     except error.HTTPError as exc:
@@ -41,6 +41,13 @@ def get_bytes(url: str, timeout: float = TIMEOUT_SECONDS) -> bytes:
     """The body of a web address."""
     with _open(url, timeout) as response:
         return response.read()
+
+
+def get_start(url: str, size: int, timeout: float = TIMEOUT_SECONDS) -> bytes:
+    """The first bytes of a web address; the rest is not read (a server that doesn't take a
+    range may still start sending it, which is dropped)."""
+    with _open(url, timeout, {"Range": f"bytes=0-{size - 1}"}) as response:
+        return response.read(size)
 
 
 def get_json(url: str, timeout: float = TIMEOUT_SECONDS) -> Any:

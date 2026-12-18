@@ -12,7 +12,7 @@ from unittest import mock
 from fake_podcast import FakePodcastHost, episode
 from helpers import ROOT  # noqa: F401  (makes lingq_videos importable)
 
-from lingq_videos import apple, fetch, podcast, settings, sources, tools
+from lingq_videos import apple, podcast, settings, sources, tools
 from lingq_videos.errors import SkipEpisode, WorkflowError
 
 APPLE_SHOW = "https://podcasts.apple.com/us/podcast/mi-podcast/id647849954"
@@ -472,37 +472,16 @@ class DownloadAudioTests(HostTestCase):
             self.download()
         self.assertNotIsInstance(caught.exception, SkipEpisode)
 
-    def test_audio_over_lingqs_limit_is_left_out_from_the_size_the_feed_gives(self):
-        big = podcast.MAX_AUDIO_BYTES + 10 * 1024 * 1024
+    def test_audio_over_lingqs_limit_is_not_left_out_it_is_split_later(self):
+        big = 250 * 1024 * 1024
 
-        reason = podcast.PODCAST.skip_reason(self.info(audio_size=big), options())
+        self.assertIsNone(podcast.PODCAST.skip_reason(self.info(audio_size=big), options()))
 
-        self.assertIn("210 MiB", reason)
-        self.assertIn("200 MiB limit", reason)
-        self.assertIsNone(
-            podcast.PODCAST.skip_reason(self.info(audio_size=podcast.MAX_AUDIO_BYTES), options())
-        )
+    def test_audio_the_server_announces_as_big_is_downloaded(self):
+        # The feed says 250 MB and the host serves a few bytes, so the short-audio check is off.
+        self.download(run=options(allow_short_audio=True), audio_size=250 * 1024 * 1024)
 
-    def test_audio_the_server_announces_as_too_big_is_never_downloaded(self):
-        with (
-            mock.patch.object(podcast, "MAX_AUDIO_BYTES", 10),
-            self.assertRaisesRegex(SkipEpisode, "over LingQ"),
-        ):
-            self.download()
-
-        self.assertEqual(list(self.folder.iterdir()), [])  # not even a partial file
-
-    def test_a_file_that_turns_out_too_big_is_removed(self):
-        with (
-            mock.patch.object(podcast, "MAX_AUDIO_BYTES", 10),
-            mock.patch.object(
-                fetch, "download", lambda url, target, *checks: target.write_bytes(b"x" * 11)
-            ),
-            self.assertRaisesRegex(SkipEpisode, "over LingQ"),
-        ):
-            self.download()
-
-        self.assertFalse((self.folder / "a.mp3").exists())
+        self.assertTrue((self.folder / "a.mp3").is_file())
 
     def test_audio_much_smaller_than_the_feed_says_is_left_out(self):
         with self.assertRaisesRegex(SkipEpisode, "much shorter than the feed says"):

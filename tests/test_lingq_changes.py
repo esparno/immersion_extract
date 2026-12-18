@@ -437,6 +437,15 @@ class ReplyOutcomeTests(unittest.TestCase):
 
         self.assertEqual((outcome.problem, outcome.id), ("bad", None))
 
+    def test_audio_lingq_finds_too_long_says_the_split_command_makes_it_into_parts(self):
+        error = {"audio": ["The audio length must be between 10 seconds and 120 minutes."]}
+        reply = {"lessons": [{"pos": 1, "status": "error", "error": error}]}
+
+        (outcome,) = upload.reply_outcomes(reply, self.sent("A"))
+
+        self.assertIn("between 10 seconds and 120 minutes", outcome.problem)
+        self.assertTrue(outcome.problem.endswith("(the split command makes long audio into parts)"))
+
     def test_without_positions_the_order_or_the_title_is_used(self):
         by_order = {"lessons": [{"id": 1}, {"id": 2}]}
         by_title = {"lessons": [{"title": "B", "id": 9}]}

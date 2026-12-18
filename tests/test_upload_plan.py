@@ -356,7 +356,8 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(self.sent(plan), ["Uno"])
         ((title, why),) = plan.skipped
         self.assertEqual(title, "Grande")
-        self.assertIn("5 MB is more than one request may hold (2 MB)", why)
+        self.assertIn("5 MB is more than one request may hold (2 MB;", why)
+        self.assertIn("the split command makes it into parts", why)
 
     def test_lessons_are_grouped_by_the_request_size(self):
         plan = self.plan([lesson(n, 40) for n in "abcde"], request_bytes=100)

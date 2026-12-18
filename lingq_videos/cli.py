@@ -21,6 +21,7 @@ from .settings import (
     Options,
     Settings,
     SourceSettings,
+    SplitChoices,
     UploadChoices,
     command_name,
     language_argument,
@@ -28,6 +29,8 @@ from .settings import (
     priority_argument,
     source_choices,
 )
+from .split_cli import split_command
+from .splitting import limit_bytes
 from .tools import ensure_tools
 from .upload_cli import courses_command, upload_command
 
@@ -39,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog=prog,
         usage=f"""{prog} [options] [URL_FILE]
        {prog} --playlist PLAYLIST_URL [options]
+       {prog} split FOLDER [options]
        {prog} upload FOLDER [options]
        {prog} courses [TEXT] [options]""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -48,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
         "or transcribed with MacWhisper) that can be imported into LingQ, or uploaded to a\n"
         "LingQ course for you.",
         epilog=f"""commands (add --help after either for its options):
+  {prog} split FOLDER       split episodes that are too big for LingQ into parts
   {prog} upload FOLDER      send a finished playlist or batch folder to a LingQ course
   {prog} courses [TEXT]     list your LingQ courses and their numbers
 
@@ -75,7 +80,8 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         type=Path,
         default=None,
         help=f"A text file with one episode link per line: YouTube videos, Apple Podcasts "
-        "episodes or links to audio files (any other address), mixed if you like "
+        "episodes or links to audio files (any other address), mixed if you like; a link to "
+        "audio can be followed by ' | A title' to name it "
         f"(default: {URLS_FILE} beside this script). Not used with --playlist",
     )
     what.add_argument(
@@ -207,6 +213,15 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         action="store_true",
         help="Do not pass browser cookies (for public YouTube videos that work without login)",
     )
+    splitting = parser.add_argument_group("split long episodes")
+    splitting.add_argument(
+        "--split",
+        action=argparse.BooleanOptionalAction,
+        help="Split episodes whose audio is too big for LingQ into parts after downloading, or "
+        f"not (--no-split). Default: split_bulk or split_episode under [split] in "
+        f"{CONFIG_FILENAME}, whichever matches the layout, else no. With upload on too, the "
+        "parts are what gets uploaded",
+    )
     lingq = parser.add_argument_group("upload to LingQ (needs a LingQ API key)")
     lingq.add_argument(
         "--upload",
@@ -273,6 +288,15 @@ def _upload_choices(
     )
 
 
+def _split_choices(args: argparse.Namespace, settings: Settings, layout: str) -> SplitChoices:
+    """Decide whether this run splits episodes that are too big for LingQ."""
+    by_setting = settings.split_bulk if layout == "bulk" else settings.split_episode
+    return SplitChoices(
+        enabled=by_setting if args.split is None else args.split,
+        max_bytes=limit_bytes(settings.max_audio_mb, "max_audio_mb"),
+    )
+
+
 URLS_FILE = "episode_urls.txt"
 OLD_URLS_FILE = "youtube_urls.txt"  # what the list was called before podcasts
 
@@ -287,27 +311,37 @@ def default_urls_file() -> Path:
     return current
 
 
-def read_url_file(path: Path) -> list[str]:
-    """Return the unique links in a file, ignoring blank lines and # comments."""
+def read_url_entries(path: Path) -> list[tuple[str, str | None]]:
+    """Return the unique links in a file, each with the title given after " | " (or None),
+    ignoring blank lines and # comments."""
     if not path.is_file():
         raise WorkflowError(f"URLs file not found: {path}")
-    urls: list[str] = []
+    entries: list[tuple[str, str | None]] = []
     for line in path.read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        if not line.startswith(("https://", "http://")):
+        link, _, title = line.partition(" |")
+        link = link.strip()
+        if not link.startswith(("https://", "http://")):
             raise WorkflowError(f"Expected a web link to an episode, got: {line[:100]}")
-        if line not in urls:
-            urls.append(line)
-    if not urls:
+        if link not in [known for known, _ in entries]:
+            entries.append((link, " ".join(title.split()) or None))
+    if not entries:
         raise WorkflowError("The URLs file has no links")
-    return urls
+    return entries
+
+
+def read_url_file(path: Path) -> list[str]:
+    """Return the unique links in a file, ignoring blank lines and # comments."""
+    return [link for link, _ in read_url_entries(path)]
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command line: a download, or the upload or courses command (see upload_cli)."""
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "split":
+        return split_command(argv[1:])
     if argv and argv[0] == "upload":
         return upload_command(argv[1:])
     if argv and argv[0] == "courses":
@@ -345,7 +379,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.batch_name and (args.playlist or layout != "bulk"):
             raise WorkflowError("--batch-name only applies to a URL list with the bulk layout")
         # Read the inputs before creating anything, so a bad file fails cleanly.
-        urls = [] if args.playlist else read_url_file(args.urls or default_urls_file())
+        entries = [] if args.playlist else read_url_entries(args.urls or default_urls_file())
+        urls = [link for link, _ in entries]
         options = Options(
             language=language,
             profile=profile,
@@ -368,10 +403,12 @@ def main(argv: list[str] | None = None) -> int:
             episode_list=args.episode_list
             or settings.sources.get("podcast", SourceSettings()).episode_list
             or "auto",
+            url_titles={link: title for link, title in entries if title},
             reverse=reverse,
             upload=_upload_choices(
                 args, settings, layout, has_group=bool(args.playlist) or layout == "bulk"
             ),
+            split=_split_choices(args, settings, layout),
         )
         if profile.base not in TESTED_LANGUAGES:
             print(

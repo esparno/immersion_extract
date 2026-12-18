@@ -12,7 +12,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import lingq_api, upload, youtube
+from . import lingq_api, splitting, upload, youtube
 from .errors import WorkflowError
 from .files import AUDIO_SUFFIXES, EXTRAS_FOLDER, REPORT_FILE, read_saved_json
 from .lingq_api import CourseLesson
@@ -73,8 +73,14 @@ class CourseContents:
         videos = {youtube.video_id_from_url(lesson.video or "") for lesson in lessons}
         return cls(frozenset(titles), frozenset(v for v in videos if v))
 
-    def has(self, video_id: str | None, stem: str | None) -> bool:
-        """True if the course has a lesson with this video, or with this title."""
+    def has(self, video_id: str | None, stem: str | None, parts: list[str] | None = None) -> bool:
+        """True if the course has a lesson with this video, or with this title.
+
+        An episode that was split is in the course when all its parts are (each part has the
+        episode's video, so one part being there says nothing about the rest).
+        """
+        if parts:
+            return all(title in self.titles for title in parts)
         return bool(video_id and video_id in self.video_ids) or bool(stem and stem in self.titles)
 
 
@@ -93,11 +99,16 @@ def course_contents(options: Options, target: Target | None) -> CourseContents |
     return CourseContents.of(lessons)
 
 
-def upload_status(contents: CourseContents | None, video_id: str | None, stem: str | None) -> str:
+def upload_status(
+    contents: CourseContents | None,
+    video_id: str | None,
+    stem: str | None,
+    parts: list[str] | None = None,
+) -> str:
     """The upload's status for an episode, for the line saying its download was skipped."""
     if contents is None:
         return ""
-    return "upload complete" if contents.has(video_id, stem) else "not uploaded"
+    return "upload complete" if contents.has(video_id, stem, parts) else "not uploaded"
 
 
 @dataclass
@@ -198,31 +209,41 @@ def upload_collection(
         print(f"UPLOAD FAILED: {exc}", file=sys.stderr, flush=True)
         return UploadRun(failed=True)
     if ids is not None:
-        lessons = _only(lessons, notes, {names[i] for i in ids if i in names})
+        stems = {names[i] for i in ids if i in names}
+        for parts in splitting.parts_of(folder, stems).values():  # an episode split into parts
+            stems |= {part.title for part in parts}
+        lessons = _only(lessons, notes, stems)
     return _send(options, target, lessons, earlier)
 
 
-def video_folder_lesson(folder: Path) -> Lesson | None:
-    """The lesson in a video's own folder (episode layout), or None if it isn't finished."""
+def video_folder_lessons(folder: Path) -> list[Lesson]:
+    """The lessons in a video's own folder (episode layout): one, or its parts if it was split.
+
+    Nothing if the video isn't finished.
+    """
     report = read_saved_json(folder / EXTRAS_FOLDER / REPORT_FILE)
     stem = report.get("filename_stem")
     if report.get("status") != "complete" or not stem:
-        return None
+        return []
+    url = str(report.get("url") or "")
+    link, page = upload.watch_url(url), upload.web_link(url)
+    episode = splitting.Episode.in_video_folder(folder)
+    if episode and (parts := splitting.current_parts(episode)):
+        return [Lesson(part.title, part.audio, part.subtitles, link, page) for part in parts]
     audio = next(
         (folder / f"{stem}{s}" for s in AUDIO_SUFFIXES if (folder / f"{stem}{s}").is_file()), None
     )
     subtitles = folder / f"{stem}.srt"
     if not (audio and subtitles.is_file()):
-        return None
-    url = str(report.get("url") or "")
-    return Lesson(str(stem), audio, subtitles, upload.watch_url(url), upload.web_link(url))
+        return []
+    return [Lesson(str(stem), audio, subtitles, link, page)]
 
 
 def upload_videos(
     options: Options, target: Target, folders: list[Path], earlier: bool = False
 ) -> UploadRun:
     """Upload the lessons in these video folders, in this order (a URL list)."""
-    lessons = [lesson for f in folders if (lesson := video_folder_lesson(f))]
+    lessons = [lesson for f in folders for lesson in video_folder_lessons(f)]
     return _send(options, target, _distinct(lessons), earlier)
 
 

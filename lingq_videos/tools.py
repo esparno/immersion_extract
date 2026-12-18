@@ -64,3 +64,25 @@ def audio_duration_ms(path: Path) -> int | None:
         return max(0, int(float(output.strip()) * 1000))
     except (WorkflowError, ValueError):
         return None
+
+
+def audio_title(path: Path) -> str | None:
+    """The title in an audio file's own tags, or None if it has none (or can't be read)."""
+    try:
+        output = run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format_tags=title",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(path),
+            ],
+            capture=True,
+        )
+    except WorkflowError:
+        return None
+    lines = output.strip().splitlines()
+    return lines[0].strip() or None if lines else None

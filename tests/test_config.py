@@ -29,6 +29,35 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual(loaded.transcript_format, "srt")
         self.assertEqual(loaded.models, {})
 
+    def test_splitting_is_off_unless_a_layout_setting_turns_it_on(self):
+        defaults = settings.load_settings(self.config)
+        self.assertEqual((defaults.split_bulk, defaults.split_episode), (False, False))
+
+        loaded = self.load("[split]\nsplit_bulk = yes\n")
+        self.assertEqual((loaded.split_bulk, loaded.split_episode), (True, False))
+
+        loaded = self.load("[split]\nsplit_episode = yes\n")
+        self.assertEqual((loaded.split_bulk, loaded.split_episode), (False, True))
+
+        with self.assertRaises(errors.WorkflowError):
+            self.load("[split]\nsplit_bulk = maybe\n")
+
+    def test_the_size_over_which_audio_is_split(self):
+        self.assertIsNone(settings.load_settings(self.config).max_audio_mb)
+        self.assertEqual(self.load("[split]\nmax_audio_mb = 100\n").max_audio_mb, 100)
+        self.assertEqual(self.load("[split]\nmax_audio_mb = 200\n").max_audio_mb, 200)
+
+    def test_a_size_over_what_lingq_accepts_is_refused_with_the_reason(self):
+        with self.assertRaisesRegex(
+            errors.WorkflowError, "max_audio_mb under \\[split\\] can't be over 200 MB: LingQ"
+        ):
+            self.load("[split]\nmax_audio_mb = 250\n")
+
+    def test_a_size_that_is_not_a_number_or_not_positive_is_refused(self):
+        for value in ("big", "0", "-5"):
+            with self.subTest(value), self.assertRaises(errors.WorkflowError):
+                self.load(f"[split]\nmax_audio_mb = {value}\n")
+
     def test_the_lingq_api_key_setting(self):
         self.assertIsNone(settings.load_settings(self.config).lingq_api_key)
         self.assertEqual(self.load("[lingq]\napi_key = abc123\n").lingq_api_key, "abc123")

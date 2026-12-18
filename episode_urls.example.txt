@@ -5,3 +5,5 @@
 # https://www.youtube.com/watch?v=VIDEO_ID_1
 # https://podcasts.apple.com/us/podcast/show-name/id123456789?i=1000123456789
 # https://example.org/audio/episode-12.mp3
+# A direct audio link can be given a title after it, which names the episode and its folder:
+# https://example.org/audio/episode-13.mp3 | Episode 13: A title

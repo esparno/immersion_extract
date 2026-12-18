@@ -305,16 +305,15 @@ class LeftOutTests(PodcastRunTestCase):
         )
         self.assertNotIn("/audio/ep2.mp3", self.audio_requests())
 
-    def test_an_episode_over_lingqs_size_limit_is_left_out_without_asking_for_its_audio(self):
+    def test_an_episode_over_lingqs_size_limit_is_downloaded_not_left_out(self):
         self.host.add_feed(
             [episode(3), episode(2, size=250 * 1024 * 1024), episode(1)], title="Mi Podcast"
-        )
+        )  # the feed says 250 MB; the host serves a few bytes, so the short-audio check is off
 
-        result = self.run_script("--pl", self.feed)
+        result = self.run_script("--pl", self.feed, "--allow-short-audio")
 
-        self.assertEqual(self.stems(), ["Episodio 1", "Episodio 3"])
-        self.assertIn("SKIPPED: the audio is 250 MiB, over LingQ's 200 MiB limit", result.stdout)
-        self.assertNotIn("/audio/ep2.mp3", self.audio_requests())
+        self.assertEqual(self.stems(), ["Episodio 1", "Episodio 2", "Episodio 3"])
+        self.assertNotIn("SKIPPED", result.stdout)
 
     def test_audio_much_shorter_than_the_feed_says_is_left_out_and_not_kept(self):
         self.host.add_feed(
@@ -682,7 +681,10 @@ class UrlListRunTests(PodcastRunTestCase):
 
         self.assertEqual(len(self.calls("yt-dlp", "--extract-audio")), 1)  # only the YouTube one
         self.assertEqual(len([c for c in self.calls("yt-dlp") if "-J" in c]), 2)  # YouTube, Apple
-        self.assertEqual(self.audio_requests(), ["/audio/Solo_Audio.mp3", "/audio/apple.mp3"])
+        self.assertEqual(
+            self.audio_requests(),  # the first is the look for a title tag at the start of the file
+            ["/audio/Solo_Audio.mp3", "/audio/Solo_Audio.mp3", "/audio/apple.mp3"],
+        )
 
     def test_a_direct_audio_link_is_named_by_its_file_and_an_apple_one_by_its_title(self):
         self.run_script(self.urls)
@@ -693,6 +695,42 @@ class UrlListRunTests(PodcastRunTestCase):
         )
         self.assertIn("Episodio de Apple__1000999", names)
 
+    def test_a_title_given_after_the_link_names_the_episode(self):
+        self.urls.write_text(f"{self.host.url}/audio/Solo_Audio.mp3 | Mi título  elegido\n")
+
+        self.run_script(self.urls)
+
+        (folder,) = self.folders()
+        self.assertTrue(folder.name.startswith("Mi título elegido__"))
+        self.assertEqual(len(list(folder.glob("Mi título elegido.mp3"))), 1)
+
+    def test_a_title_in_the_files_tags_names_the_episode_when_none_is_given(self):
+        self.env["FAKE_AUDIO_TITLE"] = "El título del archivo"
+        self.urls.write_text(f"{self.host.url}/audio/Solo_Audio.mp3\n")
+
+        self.run_script(self.urls)
+
+        (folder,) = self.folders()
+        self.assertTrue(folder.name.startswith("El título del archivo__"))
+
+    def test_a_given_title_wins_over_the_files_tags(self):
+        self.env["FAKE_AUDIO_TITLE"] = "El título del archivo"
+        self.urls.write_text(f"{self.host.url}/audio/Solo_Audio.mp3 | El mío\n")
+
+        self.run_script(self.urls)
+
+        (folder,) = self.folders()
+        self.assertTrue(folder.name.startswith("El mío__"))
+        self.assertEqual(self.audio_requests(), ["/audio/Solo_Audio.mp3"])  # no look for a tag
+
+    def test_a_file_with_no_title_tag_keeps_its_file_name(self):
+        self.urls.write_text(f"{self.host.url}/audio/Solo_Audio.mp3\n")
+
+        self.run_script(self.urls)
+
+        (folder,) = self.folders()
+        self.assertTrue(folder.name.startswith("Solo Audio__"))
+
     def test_an_address_that_is_not_youtube_or_apple_is_an_episodes_audio_whatever_it_ends_with(
         self,
     ):
@@ -700,7 +738,9 @@ class UrlListRunTests(PodcastRunTestCase):
 
         self.run_script(self.urls)
 
-        self.assertEqual(self.audio_requests(), ["/audio/no-extension"])
+        self.assertEqual(
+            self.audio_requests(), ["/audio/no-extension"] * 2
+        )  # a tag look, a download
         self.assertEqual(len(self.folders()), 1)
         self.assertEqual(self.calls("yt-dlp"), [])
 
