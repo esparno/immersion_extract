@@ -7,7 +7,7 @@
 #   bash install.sh --bash-completions-dir DIR   put the bash tab completion in DIR
 #   bash install.sh --uninstall     remove the command (and its tab completion)
 #
-# The command is a link to run_lingq_videos.sh in this folder, so any change to the code
+# The command is a link to run_immersion_extract.sh in this folder, so any change to the code
 # applies the next time you run it. If you move or delete this folder, run this again.
 # It also links the tab completion file for your shell (zsh or bash) from completions/.
 set -e
@@ -46,7 +46,7 @@ while [ $# -gt 0 ]; do
 done
 
 PROJECT_DIR="$(cd -P -- "$(dirname -- "$0")" && pwd)"
-TARGET="$PROJECT_DIR/run_lingq_videos.sh"
+TARGET="$PROJECT_DIR/run_immersion_extract.sh"
 LINK="$BIN_DIR/$NAME"
 ZSH_COMPLETION_FILE="$PROJECT_DIR/completions/_$NAME"
 BASH_COMPLETION_FILE="$PROJECT_DIR/completions/$NAME.bash"
@@ -73,13 +73,17 @@ case "$(basename -- "${SHELL:-}")" in
 esac
 
 if [ ! -f "$TARGET" ]; then
-  echo "Can't find run_lingq_videos.sh next to install.sh ($PROJECT_DIR)" >&2
+  echo "Can't find run_immersion_extract.sh next to install.sh ($PROJECT_DIR)" >&2
   exit 1
 fi
 
-# True if the path is a link made by this script (it points at a run_lingq_videos.sh).
+# True if the path is a link made by this script: it points at run_immersion_extract.sh, or at
+# run_lingq_videos.sh, which is what the launcher was called before it was renamed.
 is_ours() {
-  [ -h "$1" ] && [ "$(basename -- "$(readlink "$1")")" = "run_lingq_videos.sh" ]
+  [ -h "$1" ] && case "$(basename -- "$(readlink "$1")")" in
+    run_immersion_extract.sh | run_lingq_videos.sh) true ;;
+    *) false ;;
+  esac
 }
 
 # True if the path is a link to a file with this name (a link this script made).

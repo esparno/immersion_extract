@@ -18,7 +18,11 @@ def grouped_modules():
 
 class WorkflowGroupTests(unittest.TestCase):
     def test_every_test_file_is_in_exactly_one_ci_group(self):
-        on_disk = sorted(path.stem for path in (ROOT / "tests").glob("test_*.py"))
+        tests = ROOT / "tests"
+        on_disk = sorted(
+            ".".join(path.relative_to(tests).with_suffix("").parts)
+            for path in tests.rglob("test_*.py")
+        )
         listed = grouped_modules()
 
         self.assertEqual(sorted(set(listed) - set(on_disk)), [], "listed but there is no such file")

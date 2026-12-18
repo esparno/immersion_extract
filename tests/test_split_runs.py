@@ -5,7 +5,7 @@ import unittest
 
 from fake_lingq import COURSE_ID, UploadTestCase
 
-from lingq_videos import runs
+from immersion_extract import history
 
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLTEST123"
 STEM = "Mi Historia 오늘의 이야기"  # the first episode's name; the others end with their ID
@@ -146,6 +146,19 @@ class SplitCommandTests(SplitTestCase):
         result = self.command_line("split", self.root / "Otra", expect=2)
 
         self.assertIn("is not a folder made by a playlist, batch or URL-list run", result.stderr)
+
+    def test_it_needs_ffmpeg_but_not_yt_dlp(self):
+        self.make_big(["Uno"], big=["Uno"])
+        bin_dir = self.root / "bin"
+        (bin_dir / "yt-dlp").unlink()
+        self.env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+        self.split("--max-mb", "0.00006")  # works without yt-dlp
+
+        (bin_dir / "ffmpeg").unlink()
+        result = self.split("--max-mb", "0.00006", expect=2)
+
+        self.assertIn("Install these tools first: ffmpeg", result.stderr)
+        self.assertNotIn("yt-dlp", result.stderr)
 
     def test_a_folder_that_does_not_exist_is_refused(self):
         result = self.command_line("split", self.root / "Nada", expect=2)
@@ -340,12 +353,12 @@ class OldLeftOutRecordTests(unittest.TestCase):
     def test_an_episode_left_out_for_being_too_big_is_looked_at_again(self):
         report = self.report("the audio is 250 MiB, over LingQ's 200 MiB limit")
 
-        self.assertFalse(runs.already_processed(report, "es"))
+        self.assertFalse(history.already_processed(report, "es"))
 
     def test_an_episode_left_out_for_another_reason_stays_left_out(self):
         report = self.report("the audio needs a login (a subscribers-only episode?)")
 
-        self.assertTrue(runs.already_processed(report, "es"))
+        self.assertTrue(history.already_processed(report, "es"))
 
 
 if __name__ == "__main__":

@@ -10,11 +10,12 @@ from unittest import mock
 
 import helpers  # noqa: F401  (puts the project root on sys.path)
 
-from lingq_videos import names, splitting, tools
-from lingq_videos.errors import WorkflowError
-from lingq_videos.files import MIB
-from lingq_videos.splitting import Episode
-from lingq_videos.subtitles import parse_srt
+from immersion_extract import limits, splitting, tools
+from immersion_extract.errors import WorkflowError
+from immersion_extract.files import MIB
+from immersion_extract.naming import names
+from immersion_extract.splitting import Episode
+from immersion_extract.transcripts.subtitles import parse_srt
 
 CUE_SECONDS = 10
 GAP_SECONDS = 1
@@ -85,19 +86,19 @@ class SplittingTestCase(unittest.TestCase):
 
 class LimitTests(unittest.TestCase):
     def test_the_built_in_limit_leaves_room_under_what_lingq_accepts(self):
-        self.assertEqual(splitting.limit_bytes(None), 190 * MIB)
+        self.assertEqual(limits.limit_bytes(None), 190 * MIB)
 
     def test_a_limit_is_in_megabytes(self):
-        self.assertEqual(splitting.limit_bytes(100), 100 * MIB)
-        self.assertEqual(splitting.limit_bytes(200), 200 * MIB)
+        self.assertEqual(limits.limit_bytes(100), 100 * MIB)
+        self.assertEqual(limits.limit_bytes(200), 200 * MIB)
 
     def test_a_limit_over_what_lingq_accepts_is_refused_with_the_reason(self):
         with self.assertRaisesRegex(WorkflowError, "max_audio_mb can't be over 200 MB: LingQ"):
-            splitting.limit_bytes(250, "max_audio_mb")
+            limits.limit_bytes(250, "max_audio_mb")
 
     def test_a_limit_of_nothing_is_refused(self):
         with self.assertRaisesRegex(WorkflowError, "must be more than 0"):
-            splitting.limit_bytes(0)
+            limits.limit_bytes(0)
 
 
 class PartTitleTests(unittest.TestCase):
@@ -119,7 +120,7 @@ class PartTitleTests(unittest.TestCase):
         for count in (2, 12):
             with self.subTest(count=count):
                 for title in splitting.part_titles(names.shorten_title(stem), count):
-                    self.assertLessEqual(names.byte_size(title), names.MAX_NAME_BYTES)
+                    self.assertLessEqual(names.byte_size(title), limits.MAX_TITLE_BYTES)
                     self.assertTrue(title.endswith(f"-{count})"))
 
     def test_the_parts_of_one_episode_are_all_as_long_as_each_other(self):
@@ -257,8 +258,8 @@ class LongAudioTests(SplittingTestCase):
 
         self.assertEqual(len(parts), 3)
         lengths = [m for m in self.part_minutes() if m]
-        self.assertTrue(all(m <= splitting.MAX_PART_MINUTES for m in lengths), lengths)
-        self.assertLessEqual(self.duration / 60000 - sum(lengths), splitting.MAX_PART_MINUTES)
+        self.assertTrue(all(m <= limits.MAX_PART_MINUTES for m in lengths), lengths)
+        self.assertLessEqual(self.duration / 60000 - sum(lengths), limits.MAX_PART_MINUTES)
 
     def test_audio_under_the_length_limit_and_the_size_limit_is_left_alone(self):
         self.cues = 8  # 80 minutes
