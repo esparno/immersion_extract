@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .errors import WorkflowError
+from .files import MIB
 from .languages import (
     LANGUAGE_RE,
     LanguageProfile,
@@ -17,7 +18,7 @@ from .languages import (
     language_code,
     parse_language_sections,
 )
-
+from .splitting import DEFAULT_MAX_AUDIO_MB, limit_bytes
 
 # The folder holding config.ini and episode_urls.txt.
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -46,6 +47,7 @@ CONFIG_KEYS = {
     "order": {"reverse_playlist", "reverse_urls"},
     "import": {"priority"},
     "lingq": {"api_key", "upload_bulk", "upload_episode"},
+    "split": {"split_bulk", "split_episode", "max_audio_mb"},
 }
 # Settings for the episodes from one kind of source, which win over [transcription] and
 # [import]. Apple Podcasts and RSS feeds share the podcast group.
@@ -88,6 +90,11 @@ class Settings:
     lingq_api_key: str | None  # [lingq] api_key; the LINGQ_API_KEY variable is used first
     upload_bulk: bool  # upload to LingQ after a download in the bulk layout
     upload_episode: bool  # the same for the episode layout
+    split_bulk: (
+        bool  # split episodes that are too big for LingQ after a download in the bulk layout
+    )
+    split_episode: bool  # the same for the episode layout
+    max_audio_mb: float | None  # the size over which audio is split (None: the built-in size)
     playlist_layout: str
     urls_layout: str
     playlist_limit: int | None
@@ -113,6 +120,14 @@ class UploadChoices:
 
 
 @dataclass(frozen=True)
+class SplitChoices:
+    """Whether a download run also splits episodes too big for LingQ, and over what size."""
+
+    enabled: bool = False
+    max_bytes: int = DEFAULT_MAX_AUDIO_MB * MIB
+
+
+@dataclass(frozen=True)
 class Options:
     """Choices that apply to every episode in a run."""
 
@@ -134,6 +149,7 @@ class Options:
     reverse: bool = False  # process the videos last to first
     profile: LanguageProfile = None  # type: ignore[assignment]  # set from the language
     upload: UploadChoices = UploadChoices()
+    split: SplitChoices = SplitChoices()
 
     def __post_init__(self) -> None:
         if self.profile is None:
@@ -309,6 +325,20 @@ def _megabytes(key: str, value: str | None) -> float | None:
     return number or None
 
 
+def _audio_megabytes(value: str | None) -> float | None:
+    """Parse the size over which audio is split, which can't be more than LingQ accepts."""
+    try:
+        number = float(value) if value else None
+    except ValueError:
+        raise ValueError("max_audio_mb under [split] must be a number of megabytes") from None
+    if number is not None:
+        try:
+            limit_bytes(number, "max_audio_mb under [split]")
+        except WorkflowError as exc:
+            raise ValueError(str(exc)) from None
+    return number
+
+
 def load_settings(config_file: Path) -> Settings:
     """Read the config file, using defaults for anything it doesn't set.
 
@@ -334,6 +364,9 @@ def load_settings(config_file: Path) -> Settings:
             "lingq_api_key": values.get("api_key"),
             "upload_bulk": _yes_no(values, "upload_bulk"),
             "upload_episode": _yes_no(values, "upload_episode"),
+            "split_bulk": _yes_no(values, "split_bulk"),
+            "split_episode": _yes_no(values, "split_episode"),
+            "max_audio_mb": _audio_megabytes(values.get("max_audio_mb")),
         }
     except ValueError as exc:
         raise WorkflowError(f"Cannot read {config_file}: {exc}") from exc

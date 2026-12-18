@@ -30,6 +30,7 @@ Import the audio and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's 
 - Regroup short MacWhisper segments into readable timed subtitles without paraphrasing the recognized speech.
 - Keep the original captions and MacWhisper output, so reruns don't repeat finished work.
 - Continue with other videos when an episode fails.
+- Split an episode that is too big for LingQ into parts at the pauses in the speech (`--split`, or later with `split`).
 - Upload to a LingQ course automatically after downloading (`--upload`), or later with `upload`.
 
 ## Requirements
@@ -61,7 +62,7 @@ This adds a command named `immersion-extract` that works from any folder. It is 
 
 - The command goes in `~/.local/bin`. If that folder isn't on your `PATH`, the script tells you the line to add.
 - `bash install.sh --dir FOLDER` puts the command in a different folder.
-- **Tab completion (zsh and bash).** The script also links the completion file for the shell you use, so Tab completes the options, the `upload` and `courses` commands, and fixed choices such as `--layout`. Open a new terminal window after installing.
+- **Tab completion (zsh and bash).** The script also links the completion file for the shell you use, so Tab completes the options, the `split`, `upload` and `courses` commands, and fixed choices such as `--layout`. Open a new terminal window after installing.
   - **zsh:** `completions/_immersion-extract` goes in oh-my-zsh's `custom/completions` folder if you have oh-my-zsh, otherwise in `~/.zsh/completions` (the script then tells you the `fpath=(...)` line that folder needs in `~/.zshrc`, above the line that runs `compinit`).
   - **bash:** `completions/immersion-extract.bash` goes where the `bash-completion` package looks (`~/.local/share/bash-completion/completions`). Bash loads it by itself if that package is installed (on a Mac: `brew install bash-completion@2`); otherwise the script prints a `source` line to add to `~/.bash_profile`. It works with the bash 3.2 that macOS includes.
   - `--zsh-completions-dir FOLDER` and `--bash-completions-dir FOLDER` put a file in a different folder, and are how to get one for a shell that isn't your login shell.
@@ -130,7 +131,7 @@ immersion-extract --playlist 'https://example.org/feed/podcast/' -l es
 - **Oldest first.** A show's episodes are processed oldest to newest, by publish date, so a course reads in order. `--reverse` flips that.
 - **Where the list comes from.** An Apple link gives two lists of the same show: Apple's own, which stops at the newest 200 episodes, and the show's feed, which is often complete but sometimes holds only the latest few hundred. With `--episode-list auto` (the default) the run uses whichever lists more, the feed if they tie, and says which it chose. `--episode-list apple` or `--episode-list rss` always uses that one. A feed address is always used as it is.
 - **Audio and transcripts.** Episodes are downloaded straight from the feed, with no YouTube tools. MP3 and M4A audio are supported, and each is kept as it is: an M4A episode is delivered as an `.m4a` beside its SRT, with nothing converted. They have no YouTube-style captions. If the feed publishes a transcript for an episode as an SRT or VTT file (in the language you asked for), it counts as the `manual` transcript, and `auto` is never available. Otherwise MacWhisper transcribes the episode, so keep the `macwhisper` setting for podcasts at anything but `never`. The `macwhisper` values work as for YouTube except `missing_any`, which podcasts don't have: a podcast has no automatic captions, so the setting would always transcribe. `missing_any` is refused under `[sources.podcast]`, and where it comes from `[transcription]` or `--macwhisper`, podcasts use `no_manual` instead.
-- **Episodes that are left out.** Some episodes are skipped on purpose, with the reason shown as the run goes, listed in the run summary and saved in the episode's report as `skipped`. They are not failures and don't use up `--limit`. Later runs leave them out without asking their host again (the run says `left out earlier`); add `--retry` to look at them again, or `--allow-short-audio` or `--any-language` when those are what you want to change. The reasons: the audio is over LingQ's 200 MiB limit (decided from the feed's size when it gives one, and checked again from what the server announces and from the finished file); the audio is not MP3 or M4A (WAV, OGG and the like are not supported yet); the episode needs a login (HTTP 401 or 403), as subscribers-only episodes do; or the audio is much shorter than the feed says (under half its size or length), which is usually a short sample of a subscribers-only episode (the message gives both numbers, so you can tell a real sample from a feed that lists a wrong size; `--allow-short-audio` turns this check off). A title with words such as `preview` or `trailer` only gets a warning.
+- **Episodes that are left out.** Some episodes are skipped on purpose, with the reason shown as the run goes, listed in the run summary and saved in the episode's report as `skipped`. They are not failures and don't use up `--limit`. Later runs leave them out without asking their host again (the run says `left out earlier`); add `--retry` to look at them again, or `--allow-short-audio` or `--any-language` when those are what you want to change. The reasons: the audio is not MP3 or M4A (WAV, OGG and the like are not supported yet); the episode needs a login (HTTP 401 or 403), as subscribers-only episodes do; or the audio is much shorter than the feed says (under half its size or length), which is usually a short sample of a subscribers-only episode (the message gives both numbers, so you can tell a real sample from a feed that lists a wrong size; `--allow-short-audio` turns this check off). A title with words such as `preview` or `trailer` only gets a warning. An episode that is too big for LingQ is not left out: it is downloaded as usual and can be [split into parts](#splitting-episodes-that-are-too-big).
 - **Subscriptions.** Shows that need a subscription have no public feed on Apple Podcasts, and the run says so and stops.
 - **Language.** A show whose feed says it is in another language than `--language` stops the run before anything is downloaded. `--any-language` processes it anyway, with a warning. A feed's language is only used when it is a clear code such as `es` or `en-US`; a value like `Spanish` or `spa` is treated as unknown and never stops a show. A podcast is checked once, as a whole show. A YouTube video is checked on its own, from the language its audio and captions say, and left out if it doesn't match.
 - **Names.** The show's folder is named after the show, ending in a short code. Two episodes with the same title are told apart by their publish date, like `Title [2024-01-05]`.
@@ -185,6 +186,7 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--browser NAME`, `-b NAME`, `--cookies-from-browser NAME` | Browser from which yt-dlp reads cookies | `chrome` |
 | `--no-browser-cookies` | Disable browser cookie extraction | Off |
 | `--force` | Re-run MacWhisper even if a transcript is saved, and process finished episodes again (like `--rebuild`) | Off |
+| `--split` / `--no-split` | Split episodes whose audio is too big for LingQ into parts after downloading, or not (see [Splitting episodes that are too big](#splitting-episodes-that-are-too-big)) | `split_bulk` or `split_episode` under `[split]`, whichever matches the layout, else off |
 | `--upload` / `--no-upload` | Upload the episodes to LingQ after downloading, or not (see [Uploading to LingQ](#uploading-to-lingq)) | `upload_bulk` or `upload_episode` under `[lingq]`, whichever matches the layout, else off |
 | `--upload-all` | Also upload episodes from earlier runs that are not in the course yet, first (turns uploading on) | Off |
 | `--course-name NAME`, `--course-id ID` | The LingQ course to upload to, by name (added to if it exists, made if not) or by number | The playlist or batch name; required for a URL list in the episode layout |
@@ -245,6 +247,8 @@ cp config.example.ini config.ini
 | `default`, or any language code such as `ko`, `fr`, `pt-br`, under `[models]` | MacWhisper model IDs; a language setting wins over `default`, and a regional code such as `pt-br` uses the `pt` setting if it has none of its own | The model selected in the app |
 | `language` under `[output]` | The language to use when `--language` is not given | None: you must set it or pass `--language` |
 | `[languages]` and `[languages.<code>]` | Subtitle length, cleanup lists, caption variants and more; see [Languages](#languages) | None built in beyond subtitle lengths; `config.example.ini` has working values |
+| `split_bulk`, `split_episode` under `[split]` | `yes` to split episodes that are too big for LingQ after downloading, for the bulk or the episode layout | `no` |
+| `max_audio_mb` under `[split]` | Split audio over this many megabytes, at most 200 (LingQ's limit) | 190 |
 | `upload_bulk`, `upload_episode` under `[lingq]` | `yes` to upload to LingQ after downloading, for the bulk or the episode layout | `no` |
 | `api_key` under `[lingq]` | Your LingQ API key (the `LINGQ_API_KEY` variable is used first) | None |
 | `upload`, `upload_request_mb` under `[limits]` | For uploading: most lessons per run, and the largest request in megabytes | No limit, and 195 |
@@ -360,6 +364,27 @@ To import by hand:
 
 Or send a bulk folder to LingQ with the [upload command](#uploading-to-lingq). Nothing is uploaded unless you run it.
 
+## Splitting episodes that are too big
+
+LingQ refuses audio files over 200 MB, and audio longer than 120 minutes however small the file is. An episode like that is still downloaded and transcribed as usual; the `split` command (or `--split` in a download run) cuts it into parts that LingQ accepts.
+
+```bash
+immersion-extract split 'My Playlist__PLAYLIST_ID'
+```
+
+- **Equal parts, at pauses.** An episode over the size limit (190 MB by default; `max_audio_mb` under `[split]`, or `--max-mb` for one run, can lower it, but never above LingQ's 200 MB) or longer than 115 minutes (LingQ's limit is 120) is cut into the fewest equal parts that fit both. The cuts are made in the gaps between subtitles, so no sentence is cut in half and the transcript doesn't have to be made again. The audio is copied, not re-encoded, so nothing is lost and it is quick. An episode with no SRT, or with no gap between its subtitles to cut at, can't be split, and the command says so.
+- **Names.** The parts are named like the episode with the number at the end: `Episode Title (1-3)`, `Episode Title (2-3)`. The episode's name is shortened first, so the whole title still fits LingQ's 60 bytes, and the numbers are padded when there are ten or more, so the parts sort in order.
+- **Where the files go.** In the bulk layout the parts are put in `LingQ_Bulk_Import/` with the other pairs, and the original moves to the episode's folder in `Extras/`, so everything left in the folder can be imported. In the episode layout the parts are in a `parts` folder beside the original. A small file, `parts.json`, in the episode's `Extras` folder says which parts it was split into.
+- **Safe to run again.** Episodes that fit, and episodes already split, are left alone. If the audio was downloaded again, or `max_audio_mb` was lowered so that the parts no longer fit, the episode is split again and the old parts are removed.
+- **With a download run.** Add `--split`, or set `split_bulk` or `split_episode` to `yes` under `[split]`, to split after transcribing, and before uploading when that is on too: download, transcribe, split, upload. Nothing is split unless you turn it on, since not everyone is downloading for LingQ.
+- **The upload sends the parts.** An episode that was split is uploaded as its parts, in order, each with the episode's video or source link, and the original is not sent. An episode that is over 200 MB and was not split is left out of the upload with a note saying to run the split command. One that is too long is refused by LingQ, and the failure says the same. A run skips the download of an episode whose parts are all in the course, and says `upload complete` for it.
+
+| Option | What it does | Default |
+| --- | --- | --- |
+| `FOLDER` | The folder of a playlist or batch run, the folder of one episode from a URL-list run, or a folder's name inside the output folder | Required |
+| `--max-mb MB` | Split audio over this size, in megabytes; at most 200 | `max_audio_mb` under `[split]`, else 190 |
+| `--output-dir DIR` | Where to look for a folder given by name | `config.ini` setting |
+
 ## Uploading to LingQ
 
 The tool can send the audio/SRT pairs to LingQ as the lessons of a course, the way LingQ's "Lessons in Bulk" page does. There are two ways:
@@ -451,7 +476,7 @@ The built-in checks validate cue timing and that the SRT matches the transcript.
 - **Changed a setting? Use `--rebuild`.** A finished video isn't looked at again, so a new `priority`, `caption_variants`, `macwhisper` mode or any of the subtitle settings under `[languages]` (such as `max_chars`) doesn't reach it on its own. `--rebuild` processes finished videos again using what is already saved: the SRT is rebuilt, and a different caption track is fetched if you now prefer one. Saved audio, captions and transcripts are reused, so nothing is downloaded or transcribed again unless a video is missing something your settings now call for (for example a MacWhisper transcript, after switching `macwhisper` to `always`). Lessons already uploaded to LingQ are not replaced.
 - Use `--force` to transcribe again, for example after changing models. It also processes finished videos again, and does not download audio or captions again.
 - A folder holds one language. Codes for the same language (`es` and `es-MX`) count as one. To process the same videos in a different language, use a different `--output-dir`, or add `--force` to switch the folder: saved captions and transcripts from the old language are then redone.
-- An episode that was left out on purpose (too big for LingQ, not MP3 or M4A, behind a login, much shorter than its feed says, or in another language) is listed under "Left out" in the run summary. It is not counted as a failure, and later runs leave it alone until you add `--retry`.
+- An episode that was left out on purpose (not MP3 or M4A, behind a login, much shorter than its feed says, or in another language) is listed under "Left out" in the run summary. It is not counted as a failure, and later runs leave it alone until you add `--retry`.
 - One failed episode does not stop the run. Check `report.json` in the playlist or batch folder (bulk layout), or `Extras/report.json` in a video's folder (episode layout).
 
 ## Troubleshooting
@@ -491,7 +516,7 @@ Not every video has captions in the requested language. Missing tracks are norma
 
 ### A podcast episode was left out
 
-The run says why, as `SKIPPED: reason`, and the reason is saved as `skip_reason` in the episode's `report.json`. Too big means the audio is over LingQ's 200 MiB limit; there is no way to shrink it yet. A login or "much shorter than the feed says" message usually means the episode is for subscribers, which isn't supported. For a language message, check `--language`, or use `--any-language` if the feed's language setting is simply wrong. Fix the cause and rerun with `--retry`: left-out episodes are otherwise not asked about again. If the preview message's numbers show the feed is wrong, `--allow-short-audio` keeps them.
+The run says why, as `SKIPPED: reason`, and the reason is saved as `skip_reason` in the episode's `report.json`. A login or "much shorter than the feed says" message usually means the episode is for subscribers, which isn't supported. For a language message, check `--language`, or use `--any-language` if the feed's language setting is simply wrong. Fix the cause and rerun with `--retry`: left-out episodes are otherwise not asked about again. If the preview message's numbers show the feed is wrong, `--allow-short-audio` keeps them.
 
 ### Large playlists or interrupted runs
 
@@ -518,6 +543,7 @@ The code is in the `lingq_videos/` package, one module per job:
 | `upload.py` | Reading a folder into lessons, planning what the course still needs, sending it and adding YouTube links |
 | `autoupload.py` | Uploading as part of a download run: the first line, the course check, and what gets sent |
 | `lingq_api.py` | Talking to LingQ: the API key, courses, lessons and the import request |
+| `splitting.py`, `split_cli.py` | Splitting an episode that is too big for LingQ into parts, and the `split` command |
 | `upload_cli.py` | The `upload` and `courses` commands |
 | `files.py`, `errors.py` | Small shared helpers |
 

@@ -96,7 +96,7 @@ Find a course's number with: {command_name()} courses""",
     return parser
 
 
-def _find_folder(name: Path, output_dir: Path) -> Path:
+def find_folder(name: Path, output_dir: Path) -> Path:
     """The folder to upload: the path as given, else a folder of that name in the output folder."""
     folder = name.expanduser()
     if not folder.is_dir():
@@ -130,7 +130,7 @@ def upload_command(argv: list[str]) -> int:
         if args.course_name and args.course_id is not None:
             raise WorkflowError("Use either --course-name or --course-id, not both")
         settings = load_settings(PROJECT_DIR / CONFIG_FILENAME)
-        folder = _find_folder(args.folder, args.output_dir or settings.output_dir)
+        folder = find_folder(args.folder, args.output_dir or settings.output_dir)
         lessons, notes = upload.find_lessons(folder)
         language = upload.folder_language(folder, args.language)
         limit = args.limit if args.limit is not None else settings.upload_limit

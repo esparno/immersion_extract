@@ -305,16 +305,15 @@ class LeftOutTests(PodcastRunTestCase):
         )
         self.assertNotIn("/audio/ep2.mp3", self.audio_requests())
 
-    def test_an_episode_over_lingqs_size_limit_is_left_out_without_asking_for_its_audio(self):
+    def test_an_episode_over_lingqs_size_limit_is_downloaded_not_left_out(self):
         self.host.add_feed(
             [episode(3), episode(2, size=250 * 1024 * 1024), episode(1)], title="Mi Podcast"
-        )
+        )  # the feed says 250 MB; the host serves a few bytes, so the short-audio check is off
 
-        result = self.run_script("--pl", self.feed)
+        result = self.run_script("--pl", self.feed, "--allow-short-audio")
 
-        self.assertEqual(self.stems(), ["Episodio 1", "Episodio 3"])
-        self.assertIn("SKIPPED: the audio is 250 MiB, over LingQ's 200 MiB limit", result.stdout)
-        self.assertNotIn("/audio/ep2.mp3", self.audio_requests())
+        self.assertEqual(self.stems(), ["Episodio 1", "Episodio 2", "Episodio 3"])
+        self.assertNotIn("SKIPPED", result.stdout)
 
     def test_audio_much_shorter_than_the_feed_says_is_left_out_and_not_kept(self):
         self.host.add_feed(

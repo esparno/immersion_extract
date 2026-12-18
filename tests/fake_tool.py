@@ -173,6 +173,18 @@ def macwhisper(args):
     pathlib.Path(value_after(args, "--output")).write_text(content, encoding="utf-8")
 
 
+def ffmpeg(args):
+    """Act as ffmpeg: a cut (-ss) is as big as its share of the source's 4.8 seconds."""
+    target = pathlib.Path(args[-1])
+    if "-ss" not in args:
+        target.write_bytes(b"FAKE MP3")
+        return
+    source = pathlib.Path(value_after(args, "-i")).read_bytes()
+    start = float(value_after(args, "-ss"))
+    length = float(value_after(args, "-t")) if "-t" in args else 4.8 - start
+    target.write_bytes(source[: max(1, round(len(source) * length / 4.8))])
+
+
 def main():
     """Log the call, then behave like the tool named on the command line."""
     name = pathlib.Path(sys.argv[0]).name
@@ -189,7 +201,7 @@ def main():
     elif name == "ffprobe":
         print("4.8")
     elif name == "ffmpeg":
-        pathlib.Path(args[-1]).write_bytes(b"FAKE MP3")
+        ffmpeg(args)
     else:
         print(f"UNKNOWN TOOL {name}", file=sys.stderr)
         sys.exit(4)

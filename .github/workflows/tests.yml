@@ -18,9 +18,9 @@ jobs:
           - name: single videos
             modules: test_single_video test_inputs test_launcher test_install
           - name: playlists and podcasts
-            modules: test_podcast_runs test_playlist test_podcast test_feeds test_apple test_fetch test_sources
+            modules: test_podcast_runs test_playlist test_podcast test_feeds test_apple test_fetch test_sources test_split_runs
           - name: uploads and the rest
-            modules: test_auto_upload test_upload test_lingq_changes test_lingq_api test_video_links test_courses test_upload_plan test_renaming test_config test_languages test_names test_transcripts test_completion test_help test_workflow
+            modules: test_auto_upload test_upload test_lingq_changes test_lingq_api test_video_links test_courses test_upload_plan test_renaming test_config test_languages test_names test_transcripts test_completion test_help test_splitting test_workflow
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

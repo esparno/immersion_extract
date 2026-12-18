@@ -21,6 +21,7 @@ from .settings import (
     Options,
     Settings,
     SourceSettings,
+    SplitChoices,
     UploadChoices,
     command_name,
     language_argument,
@@ -28,6 +29,8 @@ from .settings import (
     priority_argument,
     source_choices,
 )
+from .split_cli import split_command
+from .splitting import limit_bytes
 from .tools import ensure_tools
 from .upload_cli import courses_command, upload_command
 
@@ -39,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog=prog,
         usage=f"""{prog} [options] [URL_FILE]
        {prog} --playlist PLAYLIST_URL [options]
+       {prog} split FOLDER [options]
        {prog} upload FOLDER [options]
        {prog} courses [TEXT] [options]""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -48,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
         "or transcribed with MacWhisper) that can be imported into LingQ, or uploaded to a\n"
         "LingQ course for you.",
         epilog=f"""commands (add --help after either for its options):
+  {prog} split FOLDER       split episodes that are too big for LingQ into parts
   {prog} upload FOLDER      send a finished playlist or batch folder to a LingQ course
   {prog} courses [TEXT]     list your LingQ courses and their numbers
 
@@ -207,6 +212,15 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
         action="store_true",
         help="Do not pass browser cookies (for public YouTube videos that work without login)",
     )
+    splitting = parser.add_argument_group("split long episodes")
+    splitting.add_argument(
+        "--split",
+        action=argparse.BooleanOptionalAction,
+        help="Split episodes whose audio is too big for LingQ into parts after downloading, or "
+        f"not (--no-split). Default: split_bulk or split_episode under [split] in "
+        f"{CONFIG_FILENAME}, whichever matches the layout, else no. With upload on too, the "
+        "parts are what gets uploaded",
+    )
     lingq = parser.add_argument_group("upload to LingQ (needs a LingQ API key)")
     lingq.add_argument(
         "--upload",
@@ -273,6 +287,15 @@ def _upload_choices(
     )
 
 
+def _split_choices(args: argparse.Namespace, settings: Settings, layout: str) -> SplitChoices:
+    """Decide whether this run splits episodes that are too big for LingQ."""
+    by_setting = settings.split_bulk if layout == "bulk" else settings.split_episode
+    return SplitChoices(
+        enabled=by_setting if args.split is None else args.split,
+        max_bytes=limit_bytes(settings.max_audio_mb, "max_audio_mb"),
+    )
+
+
 URLS_FILE = "episode_urls.txt"
 OLD_URLS_FILE = "youtube_urls.txt"  # what the list was called before podcasts
 
@@ -308,6 +331,8 @@ def read_url_file(path: Path) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     """Run the command line: a download, or the upload or courses command (see upload_cli)."""
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "split":
+        return split_command(argv[1:])
     if argv and argv[0] == "upload":
         return upload_command(argv[1:])
     if argv and argv[0] == "courses":
@@ -372,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
             upload=_upload_choices(
                 args, settings, layout, has_group=bool(args.playlist) or layout == "bulk"
             ),
+            split=_split_choices(args, settings, layout),
         )
         if profile.base not in TESTED_LANGUAGES:
             print(

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import autoupload, sources, upload
+from . import autoupload, sources, splitting, upload
 from .episode import process_episode
 from .errors import ProRequiredError, WorkflowError
 from .files import (
@@ -35,6 +35,9 @@ from .settings import Options
 # tell an old folder apart from a new one that happens to have a similar name.
 OLD_VIDEO_MARKERS = ("youtube_url.txt",)
 OLD_PLAYLIST_MARKERS = ("Reports/_playlist_config.json", "Reports/_playlist_report.json")
+# Episodes used to be left out for being too big for LingQ; they are split now, so a report that
+# says so is out of date. (Its reason read "the audio is 250 MiB, over LingQ's 200 MiB limit".)
+OLD_TOO_BIG_REASON = "over LingQ's"
 
 
 def check_language(saved: dict[str, Any], language: str, folder: Path, force: bool = False) -> None:
@@ -89,6 +92,8 @@ def already_processed(
     """
     finished = ("complete",) if retry or only_complete else ("complete", "partial", "failed")
     if report.get("status") == "skipped" and not recheck_left_out:
+        if OLD_TOO_BIG_REASON in str(report.get("skip_reason")):
+            return False
         finished = ("skipped",)
     return report.get("status") in finished and same_language(
         str(report.get("language") or ""), language
@@ -246,6 +251,29 @@ def choose_action(
     return "run"
 
 
+def _split_titles(folder: Path, options: Options, stem: str | None) -> list[str] | None:
+    """The titles of the parts an episode was split into, or None if it wasn't split."""
+    if not stem:
+        return None
+    episode = splitting.Episode.in_collection(folder, stem, options.layout == "bulk")
+    parts = splitting.current_parts(episode)
+    return [part.title for part in parts] if parts else None
+
+
+def _split_big(folder: Path, names: dict[str, str], options: Options) -> splitting.SplitResult:
+    """Split the episodes of the folder that are too big for LingQ, if the run is to."""
+    if not options.split.enabled:
+        return splitting.SplitResult()
+    return splitting.split_collection(folder, names.values(), options.split.max_bytes)
+
+
+def _split_videos(folders: list[Path], options: Options) -> splitting.SplitResult:
+    """Split the videos in these folders that are too big for LingQ, if the run is to."""
+    if not options.split.enabled:
+        return splitting.SplitResult()
+    return splitting.split_video_folders(folders, options.split.max_bytes)
+
+
 def _check_episode(
     episode: dict[str, str],
     label: str,
@@ -265,7 +293,9 @@ def _check_episode(
         recheck_left_out=options.recheck_left_out,
     )
     video_id = episode.get("id") or sources.episode_id(episode["url"])
-    status = autoupload.upload_status(contents, video_id, names.get(video_id or ""))
+    stem = names.get(video_id or "")
+    split_into = _split_titles(folder, options, stem)
+    status = autoupload.upload_status(contents, video_id, stem, split_into)
     name = str(saved.get("title") or episode["title"])
     if saved.get("status") == "skipped":
         name += f" (left out earlier: {saved.get('skip_reason')})"
@@ -352,7 +382,9 @@ def _save_report(
     )
 
 
-def _print_run_summary(folder: Path, options: Options, tally: Tally) -> None:
+def _print_run_summary(
+    folder: Path, options: Options, tally: Tally, split: splitting.SplitResult
+) -> None:
     """Print how the downloads went. (The upload's part follows it, under the same heading.)"""
     where = folder / BULK_FOLDER if options.layout == "bulk" else folder
     skipped = f"; {tally.skipped} downloads skipped" if tally.skipped else ""
@@ -367,6 +399,7 @@ def _print_run_summary(folder: Path, options: Options, tally: Tally) -> None:
         print(f"Episodes using automatic captions (see report.json): {len(tally.used_auto)}")
     for left_out in tally.left_out:
         print(f"  Left out: {left_out['title']}: {left_out['reason']}")
+    splitting.print_summary(split)
     for failure in tally.failures:
         print(f"  {failure['title']}: {'; '.join(failure['errors'])}", file=sys.stderr)
 
@@ -412,9 +445,11 @@ def process_collection(
     write_episode_list(folder, episodes)
     print(f"{title} | {len(episodes)} episodes | {folder}", flush=True)
     upload_failed = False
+    split = splitting.SplitResult()
     if target and options.upload.upload_all:  # episodes from earlier runs go first
         if options.layout == "bulk":
             finalize_names(folder, options.layout, names, names_file, pending, pending_file)
+        split.add(_split_big(folder, names, options))
         upload_failed = autoupload.upload_collection(
             options, target, folder, names, None, earlier=True
         ).failed
@@ -442,14 +477,18 @@ def process_collection(
     write_episode_list(folder, episodes)
     if options.layout == "bulk":
         finalize_names(folder, options.layout, names, names_file, pending, pending_file)
+    split.add(_split_big(folder, names, options))
     _save_report(folder, title, len(episodes), options, report_extra, tally)
     upload_run = autoupload.UploadRun()
     if target:
         upload_run = autoupload.upload_collection(options, target, folder, names, tally.touched)
-    _print_run_summary(folder, options, tally)
+    _print_run_summary(folder, options, tally, split)
     with_video = set(upload.find_links(folder, set(names.values())))  # only YouTube lessons
+    for parts in splitting.parts_of(folder, with_video).values():
+        with_video |= {part.title for part in parts}
     autoupload.print_closing(options, target, upload_run, with_video)
-    return 1 if tally.failures or upload_failed or upload_run.failed else 0
+    failed = tally.failures or upload_failed or upload_run.failed or split.failed
+    return 1 if failed else 0
 
 
 def process_video(url: str, base_dir: Path, options: Options) -> dict[str, Any]:
@@ -545,8 +584,10 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     """
     target = autoupload.begin(options, f"{len(urls)} URLs", default_name=None)
     upload_failed = False
+    split = splitting.SplitResult()
     if target and options.upload.upload_all:
         before = [f for url in urls for f in video_folders(url, base_dir, folder_suffix(options))]
+        split.add(_split_videos(before, options))
         upload_failed = autoupload.upload_videos(options, target, before, earlier=True).failed
     contents = autoupload.course_contents(options, target)
     finished: dict[int, Path] = {}  # a finished video's place in the list: its folder
@@ -588,11 +629,11 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
         except Exception as exc:
             failures.append((url, str(exc)))
             print(f"  FAILED: {exc}", file=sys.stderr, flush=True)
+    done = [finished[i] for i in sorted(finished)]
+    split.add(_split_videos(done, options))
     upload_run = autoupload.UploadRun()
     if target:
-        upload_run = autoupload.upload_videos(
-            options, target, [finished[i] for i in sorted(finished)]
-        )
+        upload_run = autoupload.upload_videos(options, target, done)
     skipped = f"; {tally.skipped} downloads skipped" if tally.skipped else ""
     skipped += f"; {len(left_out)} left out" if left_out else ""
     print(
@@ -600,12 +641,13 @@ def process_url_list(urls: list[str], base_dir: Path, options: Options) -> int:
     )
     for url, reason in left_out:
         print(f"  Left out: {url}: {reason}")
+    splitting.print_summary(split)
     for url, reason in failures:
         print(f"  {url}: {reason}", file=sys.stderr)
     if tally.successes:
         print("Each episode folder has matching audio and SRT files to import into LingQ.")
     if target:
         folders = (f for url in urls for f in video_folders(url, base_dir, folder_suffix(options)))
-        lessons = [lesson for f in folders if (lesson := autoupload.video_folder_lesson(f))]
+        lessons = [lesson for f in folders for lesson in autoupload.video_folder_lessons(f)]
         autoupload.print_closing(options, target, upload_run, {x.title for x in lessons if x.link})
-    return 1 if failures or upload_failed or upload_run.failed else 0
+    return 1 if failures or upload_failed or upload_run.failed or split.failed else 0

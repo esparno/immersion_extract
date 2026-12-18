@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from . import lingq_api, sources
+from . import lingq_api, sources, splitting
 from . import names as naming
 from . import youtube
 from .errors import WorkflowError
@@ -309,20 +309,51 @@ def find_lessons(folder: Path) -> tuple[list[Lesson], list[str]]:
     names = read_saved_json(folder / EXTRAS_FOLDER / "filenames.json")
     order = [episode_id for episode_id, _ in _episodes_in_order(folder)]
     rank = {names.get(episode_id): i for i, episode_id in enumerate(order)}
-    stems = sorted((s for s in audio if s in subtitles), key=lambda s: (rank.get(s, len(rank)), s))
-    links = find_links(folder, set(stems))
-    pages = find_source_links(folder, set(stems))
+    # An episode that was split is uploaded as its parts, in order, each with the episode's link.
+    split = splitting.parts_of(folder, names.values())
+    whole: dict[str, str] = {}  # a part's title: the episode it is a part of
+    place: dict[str, int] = {}  # a part's title: its number
+    for stem, parts in split.items():
+        audio.pop(stem, None)
+        subtitles.pop(stem, None)
+        for number, part in enumerate(parts):
+            audio[part.title], subtitles[part.title] = part.audio, part.subtitles
+            whole[part.title], place[part.title] = stem, number
+    stems = sorted(
+        (s for s in audio if s in subtitles),
+        key=lambda s: (rank.get(whole.get(s, s), len(rank)), place.get(s, 0), s),
+    )
+    episodes = {whole.get(stem, stem) for stem in stems}
+    links = find_links(folder, episodes)
+    pages = find_source_links(folder, episodes)
+    return _lessons(stems, audio, subtitles, links, pages, whole, notes), notes
+
+
+def _lessons(
+    stems: list[str],
+    audio: dict[str, Path],
+    subtitles: dict[str, Path],
+    links: dict[str, str],
+    pages: dict[str, str],
+    whole: dict[str, str],
+    notes: list[str],
+) -> list[Lesson]:
+    """The lessons for these names, in order; a note says why any is left out."""
     lessons = []
     for stem in stems:
+        episode = whole.get(stem, stem)
         if audio[stem].stat().st_size > MAX_AUDIO_BYTES:
-            notes.append(f"{stem}: audio is over 200 MB, which LingQ does not accept")
+            notes.append(
+                f"{stem}: audio is over {MAX_AUDIO_BYTES // MIB} MB, which LingQ does not accept "
+                f"(the split command makes it into parts)"
+            )
         elif naming.byte_size(stem) > naming.MAX_NAME_BYTES:
             notes.append(f"{stem}: name is over {naming.MAX_NAME_BYTES} bytes, left out")
         else:
             lessons.append(
-                Lesson(stem, audio[stem], subtitles[stem], links.get(stem), pages.get(stem))
+                Lesson(stem, audio[stem], subtitles[stem], links.get(episode), pages.get(episode))
             )
-    return lessons, notes
+    return lessons
 
 
 def group_into_requests(lessons: list[Lesson], max_bytes: int) -> list[list[Lesson]]:
@@ -439,6 +470,13 @@ def make_plan(
     return plan
 
 
+def explained(problem: str) -> str:
+    """LingQ's reason for refusing a lesson, with what to do about it when that is known."""
+    if "audio length must be" in problem:
+        return f"{problem} (the split command makes long audio into parts)"
+    return problem
+
+
 def reply_outcomes(reply: dict[str, Any], sent: list[Lesson]) -> list[Outcome]:
     """What LingQ did with each lesson sent: refused or accepted, and its number if accepted.
 
@@ -459,7 +497,8 @@ def reply_outcomes(reply: dict[str, Any], sent: list[Lesson]) -> list[Outcome]:
         if item is None:
             outcomes.append(Outcome("not mentioned in LingQ's reply", None))
         elif item.get("status") == "error" or item.get("error"):
-            outcomes.append(Outcome(str(item.get("error") or "LingQ reported an error"), None))
+            problem = str(item.get("error") or "LingQ reported an error")
+            outcomes.append(Outcome(explained(problem), None))
         else:
             lesson_id = item.get("id")
             outcomes.append(Outcome(None, lesson_id if isinstance(lesson_id, int) else None))

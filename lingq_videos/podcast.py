@@ -17,7 +17,7 @@ from urllib import parse
 
 from . import apple, feeds, fetch, tools
 from .errors import SkipEpisode, WorkflowError
-from .files import MAX_AUDIO_BYTES, MIB, clean_title, is_valid_file, save_text_atomic
+from .files import MIB, clean_title, is_valid_file, save_text_atomic
 from .languages import LanguageProfile, same_language
 from .subtitles import parse_srt, vtt_to_srt
 from .shows import Show
@@ -187,13 +187,6 @@ def _clock(seconds: float) -> str:
     seconds = int(seconds)
     hours, rest = divmod(seconds, 3600)
     return f"{hours}:{rest // 60:02}:{rest % 60:02}" if hours else f"{rest // 60}:{rest % 60:02}"
-
-
-def _too_big(size: int | None) -> str | None:
-    """The reason to leave out audio of this size, if it is over what LingQ accepts."""
-    if size and size > MAX_AUDIO_BYTES:
-        return f"the audio is {size / MIB:.0f} MiB, over LingQ's {MAX_AUDIO_BYTES // MIB} MiB limit"
-    return None
 
 
 _LANGUAGE_CODE = re.compile(r"[a-z]{2}(-[a-z0-9]+)*")  # es, en-us, pt-br, zh-hans-cn
@@ -378,9 +371,9 @@ class PodcastSource:
         kind = info.get("audio_type")
         if kind and kind.lower() not in SUPPORTED_TYPES:
             return UNSUPPORTED_MESSAGE.format(kind=kind)
-        if reason := _too_big(info.get("audio_size")):
-            return reason
-        return None  # the language is checked once for the whole show (check_show_language)
+        # Size isn't checked: audio too big for LingQ is split later. The language is checked
+        # once for the whole show (check_show_language).
+        return None
 
     def download_audio(
         self, url: str, info: dict[str, Any], folder: Path, filename: str, options: Options
@@ -389,12 +382,10 @@ class PodcastSource:
         declared = info.get("audio_size")
 
         def check(served: int | None, content_type: str) -> None:
-            """Refuse before any audio comes in: not audio, too big for LingQ, or too short."""
+            """Refuse before any audio comes in: not audio, or much shorter than the feed says."""
             kind = content_type.split(";")[0].strip().lower()
             if kind.startswith("audio/") and kind not in SUPPORTED_TYPES:
                 raise SkipEpisode(UNSUPPORTED_MESSAGE.format(kind=kind))
-            if reason := _too_big(served or declared):
-                raise SkipEpisode(reason)
             if (
                 not options.allow_short_audio
                 and served
@@ -415,9 +406,6 @@ class PodcastSource:
             raise SkipEpisode(
                 "the audio needs a login (a subscribers-only episode?), which isn't supported"
             ) from exc
-        if reason := _too_big(target.stat().st_size):
-            target.unlink()
-            raise SkipEpisode(reason)
         seconds = info.get("duration")
         actual = tools.audio_duration_ms(target)
         if (

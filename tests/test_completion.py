@@ -11,7 +11,7 @@ from pathlib import Path
 
 from helpers import ROOT
 
-from lingq_videos import cli, upload_cli
+from lingq_videos import cli, split_cli, upload_cli
 
 COMPLETION = ROOT / "completions" / "_immersion-extract"
 BASH_COMPLETION = ROOT / "completions" / "immersion-extract.bash"
@@ -45,6 +45,7 @@ def options_of(parser):
 class CompletionFileTests(unittest.TestCase):
     PARSERS = {
         "_immersion-extract": cli.build_parser,
+        "_immersion-extract-split": split_cli.build_split_parser,
         "_immersion-extract-upload": upload_cli.build_upload_parser,
         "_immersion-extract-courses": upload_cli.build_courses_parser,
     }
@@ -81,7 +82,7 @@ class CompletionFileTests(unittest.TestCase):
     def test_the_commands_are_offered_as_the_first_word(self):
         main = sections()["_immersion-extract"]
 
-        for command in ("upload", "courses"):
+        for command in ("split", "upload", "courses"):
             self.assertIn(f"{command}\\:", main)
 
     @unittest.skipUnless(shutil.which("zsh"), "zsh is not installed")
@@ -111,6 +112,7 @@ def values_of(parser):
 class BashCompletionFileTests(unittest.TestCase):
     PARSERS = {
         "main": cli.build_parser,
+        "split": split_cli.build_split_parser,
         "upload": upload_cli.build_upload_parser,
         "courses": upload_cli.build_courses_parser,
     }
@@ -154,7 +156,7 @@ class BashCompletionFileTests(unittest.TestCase):
     def test_the_commands_are_offered_as_the_first_word(self):
         text = text_of(BASH_COMPLETION)
 
-        self.assertIn('-W "upload courses"', text)
+        self.assertIn('-W "split upload courses"', text)
 
 
 @unittest.skipUnless(shutil.which("bash"), "bash is not installed")

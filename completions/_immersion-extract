@@ -1,5 +1,5 @@
 #compdef immersion-extract
-# Tab completion for immersion-extract: its options, the upload and courses commands (each with
+# Tab completion for immersion-extract: its options, the split, upload and courses commands (each with
 # its own options), and the fixed choices. install.sh puts this file where zsh looks for it.
 # A test checks that every option the program has is listed here.
 
@@ -10,9 +10,10 @@ _immersion-extract-languages() {
 }
 
 _immersion-extract() {
-  # upload and courses are commands of their own, but only as the first word.
+  # split, upload and courses are commands of their own, but only as the first word.
   if (( CURRENT > 2 )); then
     case $words[2] in
+      split) _immersion-extract-split; return ;;
       upload) _immersion-extract-upload; return ;;
       courses) _immersion-extract-courses; return ;;
     esac
@@ -40,6 +41,8 @@ _immersion-extract() {
     '(-b --browser --cookies-from-browser --no-browser-cookies)'{-b+,--browser=,--cookies-from-browser=}'[use cookies from this browser]:browser:(chrome firefox safari brave edge)' \
     '(-b --browser --cookies-from-browser --no-browser-cookies)--no-browser-cookies[do not pass browser cookies]' \
     '--force[re-run MacWhisper even if a saved transcript exists]' \
+    '(--no-split)--split[split episodes that are too big for LingQ into parts after downloading]' \
+    '(--split)--no-split[do not split episodes]' \
     '(--no-upload)--upload[upload the episodes to LingQ after downloading]' \
     '(--upload --upload-all)--no-upload[do not upload to LingQ]' \
     '(--no-upload)--upload-all[also upload episodes from earlier runs, before this run'\''s downloads]' \
@@ -49,9 +52,19 @@ _immersion-extract() {
 
   if [[ $state == first ]]; then
     _alternative \
-      'commands:command:((upload\:"send a finished folder to LingQ" courses\:"list your LingQ courses and their numbers"))' \
+      'commands:command:((split\:"split episodes that are too big for LingQ" upload\:"send a finished folder to LingQ" courses\:"list your LingQ courses and their numbers"))' \
       'files:URL list file:_files'
   fi
+}
+
+_immersion-extract-split() {
+  words=("${(@)words[2,-1]}")  # the words after "split", so the folder is the first
+  (( CURRENT-- ))
+  _arguments \
+    '(- *)'{-h,--help}'[show the help message and exit]' \
+    '--max-mb=[split audio over this size, in megabytes (at most 200)]:megabytes: ' \
+    '--output-dir=[where to look for a folder given by name]:folder:_files -/' \
+    '1:folder of a playlist, batch or URL-list run:_files -/'
 }
 
 _immersion-extract-upload() {

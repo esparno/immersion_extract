@@ -7,7 +7,7 @@ from unittest import mock
 
 from helpers import ROOT
 
-from lingq_videos import cli, upload_cli
+from lingq_videos import cli, split_cli, upload_cli
 
 PROG = "immersion-extract"
 
@@ -26,6 +26,7 @@ class HelpTests(unittest.TestCase):
         self.addCleanup(patched.stop)
         self.parsers = {
             "main": cli.build_parser(),
+            "split": split_cli.build_split_parser(),
             "upload": upload_cli.build_upload_parser(),
             "courses": upload_cli.build_courses_parser(),
         }
@@ -36,6 +37,7 @@ class HelpTests(unittest.TestCase):
         for form in (
             f"{PROG} [options] [URL_FILE]",
             f"{PROG} --playlist PLAYLIST_URL [options]",
+            f"{PROG} split FOLDER [options]",
             f"{PROG} upload FOLDER [options]",
             f"{PROG} courses [TEXT] [options]",
         ):
@@ -44,6 +46,7 @@ class HelpTests(unittest.TestCase):
     def test_the_two_commands_are_described_in_the_main_help(self):
         text = self.parsers["main"].format_help()
 
+        self.assertIn(f"{PROG} split FOLDER", text)
         self.assertIn(f"{PROG} upload FOLDER", text)
         self.assertIn(f"{PROG} courses [TEXT]", text)
         self.assertIn("--help after either", text)
@@ -74,6 +77,7 @@ class HelpTests(unittest.TestCase):
                 "language and transcription",
                 "where the files go",
                 "YouTube access",
+                "split long episodes",
                 "upload to LingQ (needs a LingQ API key)",
             ],
         )
@@ -82,7 +86,9 @@ class HelpTests(unittest.TestCase):
         for name, parser in self.parsers.items():
             for tokens in examples_in(parser.format_help()):
                 with self.subTest(command=name, example=" ".join(tokens)):
-                    if tokens[0] == "upload":
+                    if tokens[0] == "split":
+                        self.parsers["split"].parse_args(tokens[1:])
+                    elif tokens[0] == "upload":
                         self.parsers["upload"].parse_args(tokens[1:])
                     elif tokens[0] == "courses":
                         self.parsers["courses"].parse_args(tokens[1:])
@@ -100,6 +106,7 @@ class HelpTests(unittest.TestCase):
                 self.assertNotIn("python3 -m", parser.format_help())
         with mock.patch.dict(os.environ, {"LINGQ_VIDEOS_COMMAND": "other-name"}):
             self.assertIn("other-name upload FOLDER", cli.build_parser().format_help())
+            self.assertIn("usage: other-name split", split_cli.build_split_parser().format_usage())
             self.assertIn(
                 "usage: other-name upload", upload_cli.build_upload_parser().format_usage()
             )
