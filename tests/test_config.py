@@ -7,7 +7,7 @@ from pathlib import Path
 
 from helpers import ROOT, FakeToolsTestCase
 
-from lingq_videos import errors, settings
+from immersion_extract import errors, settings
 
 
 class ConfigFileTests(unittest.TestCase):

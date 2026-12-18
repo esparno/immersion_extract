@@ -6,10 +6,10 @@ from pathlib import Path
 
 from fake_lingq import COURSE_ID, UploadTestCase
 from fake_podcast import FakePodcastHost, episode
-from helpers import ROOT  # noqa: F401  (makes lingq_videos importable)
+from helpers import ROOT  # noqa: F401  (makes immersion_extract importable)
 
-from lingq_videos.lingq import lingq_api, upload
-from lingq_videos.sources import podcast
+from immersion_extract.lingq import api, reading
+from immersion_extract.sources import podcast
 
 APPLE_SHOW = "https://podcasts.apple.com/us/podcast/mi-podcast/id647849954"
 OLDEST_FIRST = ["/audio/ep1.mp3", "/audio/ep2.mp3", "/audio/ep3.mp3"]
@@ -923,7 +923,7 @@ class UploadRunTests(PodcastRunTestCase):
     def test_the_lessons_found_in_the_folder_are_in_that_order_and_carry_no_youtube_link(self):
         self.run_script("--pl", self.feed)
 
-        lessons, _ = upload.find_lessons(self.show_folder())
+        lessons, _ = reading.find_lessons(self.show_folder())
 
         self.assertEqual([x.title for x in lessons], ["Episodio 10", "Episodio 9", "Episodio 2"])
         self.assertEqual([x.link for x in lessons], [None, None, None])
@@ -979,12 +979,12 @@ class UploadRunTests(PodcastRunTestCase):
         self.assertIn("(0 s of waiting left)", result.stdout)  # it waited until it was used up
         self.assertNotIn("not tried", result.stdout)
         # The first lesson used up all the waiting; each of the others was still tried once.
-        self.assertEqual(len(self.lingq.patches), len(lingq_api.LOCK_WAITS) + 8 + 1 + 2)
+        self.assertEqual(len(self.lingq.patches), len(api.LOCK_WAITS) + 8 + 1 + 2)
 
     def test_the_lessons_found_in_the_folder_carry_the_page_as_their_source(self):
         self.run_script("--pl", self.feed)
 
-        lessons, _ = upload.find_lessons(self.show_folder())
+        lessons, _ = reading.find_lessons(self.show_folder())
 
         self.assertEqual(
             [x.source_url for x in lessons],

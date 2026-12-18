@@ -10,10 +10,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PACKAGE = ROOT / "lingq_videos"
+PACKAGE = ROOT / "immersion_extract"
 FAKE_TOOL = Path(__file__).with_name("fake_tool.py")
 
-# Make lingq_videos importable however the tests are launched.
+# Make immersion_extract importable however the tests are launched.
 sys.path.insert(0, str(ROOT))
 
 # Keep every test away from the real LingQ: no real API key, and an address nothing listens at.
@@ -57,8 +57,8 @@ speaker_labels = 화자
 
 def profile_for(code):
     """The language profile for a code, with the baseline settings above."""
-    from lingq_videos.transcripts.languages import resolve_profile
-    from lingq_videos.settings import load_settings
+    from immersion_extract.transcripts.languages import resolve_profile
+    from immersion_extract.settings import load_settings
 
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "config.ini"
@@ -81,12 +81,14 @@ class FakeToolsTestCase(unittest.TestCase):
         self.script_dir = self.root / "script"
         self.script_dir.mkdir()
         shutil.copytree(
-            PACKAGE, self.script_dir / "lingq_videos", ignore=shutil.ignore_patterns("__pycache__")
+            PACKAGE,
+            self.script_dir / "immersion_extract",
+            ignore=shutil.ignore_patterns("__pycache__"),
         )
-        for name in ("run_lingq_videos.sh", "install.sh"):
+        for name in ("run_immersion_extract.sh", "install.sh"):
             shutil.copy2(ROOT / name, self.script_dir)
         shutil.copytree(ROOT / "completions", self.script_dir / "completions")
-        self.command = [sys.executable, "-m", "lingq_videos"]
+        self.command = [sys.executable, "-m", "immersion_extract"]
 
         bin_dir = self.root / "bin"
         bin_dir.mkdir()

@@ -8,9 +8,10 @@ from unittest.mock import patch
 
 from helpers import FakeToolsTestCase
 
-from lingq_videos.naming import names as naming
-from lingq_videos import errors, runs, settings
-from lingq_videos.sources import youtube
+from immersion_extract import limits
+from immersion_extract.naming import names as naming
+from immersion_extract import errors, settings, history, runs
+from immersion_extract.sources import youtube
 
 
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLTEST123"
@@ -314,7 +315,7 @@ class PlaylistTests(FakeToolsTestCase):
         self.assertEqual({f.stem for f in bulk.glob("*.mp3")}, LONG_TITLE_STEMS)
         self.assertEqual({f.stem for f in bulk.glob("*.srt")}, LONG_TITLE_STEMS)
         self.assertTrue(
-            all(naming.byte_size(f.stem) <= naming.MAX_NAME_BYTES for f in bulk.iterdir())
+            all(naming.byte_size(f.stem) <= limits.MAX_TITLE_BYTES for f in bulk.iterdir())
         )
         # The full titles are kept where nothing limits them.
         listed = (folder / "episodes.txt").read_text(encoding="utf-8")
@@ -354,12 +355,12 @@ class PlaylistTests(FakeToolsTestCase):
 class PlaylistNamingTests(unittest.TestCase):
     def test_duplicate_titles_get_stable_filenames(self):
         names = {}
-        first = runs.choose_episode_stem("abc1", "Conversation One", names)
-        second = runs.choose_episode_stem("abc2", "Conversation One", names)
+        first = history.choose_episode_stem("abc1", "Conversation One", names)
+        second = history.choose_episode_stem("abc2", "Conversation One", names)
 
         self.assertEqual(first, "Conversation One")
         self.assertEqual(second, "Conversation One [abc2]")
-        self.assertEqual(runs.choose_episode_stem("abc1", "Renamed Video", names), first)
+        self.assertEqual(history.choose_episode_stem("abc1", "Renamed Video", names), first)
 
     def test_refuses_to_mix_languages_in_one_playlist_folder(self):
         info = {"id": "PLTEST123", "title": "Renamed Playlist"}

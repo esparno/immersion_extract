@@ -5,7 +5,7 @@ import unittest
 
 from fake_lingq import COURSE_ID, UploadTestCase
 
-from lingq_videos import runs
+from immersion_extract import history
 
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLTEST123"
 STEM = "Mi Historia 오늘의 이야기"  # the first episode's name; the others end with their ID
@@ -353,12 +353,12 @@ class OldLeftOutRecordTests(unittest.TestCase):
     def test_an_episode_left_out_for_being_too_big_is_looked_at_again(self):
         report = self.report("the audio is 250 MiB, over LingQ's 200 MiB limit")
 
-        self.assertFalse(runs.already_processed(report, "es"))
+        self.assertFalse(history.already_processed(report, "es"))
 
     def test_an_episode_left_out_for_another_reason_stays_left_out(self):
         report = self.report("the audio needs a login (a subscribers-only episode?)")
 
-        self.assertTrue(runs.already_processed(report, "es"))
+        self.assertTrue(history.already_processed(report, "es"))
 
 
 if __name__ == "__main__":

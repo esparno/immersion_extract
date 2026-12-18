@@ -14,11 +14,12 @@ from unittest.mock import patch
 import helpers
 from helpers import profile_for
 
-from lingq_videos.transcripts import quality, grouping, languages, macwhisper, subtitles
-from lingq_videos.commands import cli
-from lingq_videos import errors, files, runs, settings, tools
-from lingq_videos.naming import names as naming
-from lingq_videos.sources import youtube
+from immersion_extract import limits
+from immersion_extract.transcripts import quality, grouping, languages, macwhisper, subtitles
+from immersion_extract.commands import urls
+from immersion_extract import errors, files, settings, tools, counting, history
+from immersion_extract.naming import names as naming
+from immersion_extract.sources import youtube
 
 
 def options_for(language, config):
@@ -53,7 +54,7 @@ class UrlFileTests(TempDirTestCase):
         )
 
         self.assertEqual(
-            cli.read_url_entries(path),
+            urls.read_url_entries(path),
             [("https://youtube.com/watch?v=a", None), ("https://youtu.be/b", None)],
         )
 
@@ -65,7 +66,7 @@ class UrlFileTests(TempDirTestCase):
         )
 
         self.assertEqual(
-            cli.read_url_entries(path),
+            urls.read_url_entries(path),
             [
                 ("https://example.org/a.mp3", "Mi título"),
                 ("https://example.org/b.mp3", None),
@@ -76,7 +77,7 @@ class UrlFileTests(TempDirTestCase):
     def test_a_link_with_a_bar_inside_it_is_not_split(self):
         path = self.write("urls.txt", "https://example.org/a|b.mp3\n")
 
-        self.assertEqual(cli.read_url_entries(path), [("https://example.org/a|b.mp3", None)])
+        self.assertEqual(urls.read_url_entries(path), [("https://example.org/a|b.mp3", None)])
 
     def test_bad_files_are_reported(self):
         paths = [
@@ -86,7 +87,7 @@ class UrlFileTests(TempDirTestCase):
         ]
         for path in paths:
             with self.subTest(path=path.name), self.assertRaises(errors.WorkflowError):
-                cli.read_url_entries(path)
+                urls.read_url_entries(path)
 
     def test_video_id_is_found_in_common_link_styles(self):
         links = {
@@ -177,11 +178,11 @@ class MetadataTests(unittest.TestCase):
         title = "palabra " * 30
         taken = {"x": naming.shorten_title(title)}
 
-        stem = runs.choose_episode_stem("abc", title, taken)
+        stem = history.choose_episode_stem("abc", title, taken)
 
         # The same title again is told apart by its video ID, and still fits.
         self.assertTrue(stem.endswith(" [abc]"))
-        self.assertLessEqual(naming.byte_size(stem), naming.MAX_NAME_BYTES)
+        self.assertLessEqual(naming.byte_size(stem), limits.MAX_TITLE_BYTES)
 
 
 class SavedStateTests(TempDirTestCase):
@@ -196,62 +197,64 @@ class SavedStateTests(TempDirTestCase):
             "names.json", json.dumps({"ok1": "Fine", "bad id": "x", "ok2": 5, "ok3": "a/b"})
         )
 
-        self.assertEqual(runs.load_episode_names(path), {"ok1": "Fine"})
-        self.assertEqual(runs.load_episode_names(self.dir / "none.json"), {})
+        self.assertEqual(history.load_episode_names(path), {"ok1": "Fine"})
+        self.assertEqual(history.load_episode_names(self.dir / "none.json"), {})
         with self.assertRaises(errors.WorkflowError):
-            runs.load_episode_names(self.write("corrupt.json", "[]"))
+            history.load_episode_names(self.write("corrupt.json", "[]"))
 
     def test_filename_that_cannot_be_made_unique_is_reported(self):
         names = {"x": "Title", "y": "Title [abc]"}
 
         with self.assertRaises(errors.WorkflowError):
-            runs.choose_episode_stem("abc", "Title", names)
+            history.choose_episode_stem("abc", "Title", names)
 
     def test_codes_for_the_same_language_do_not_conflict(self):
         for saved, wanted in (("es", "es-MX"), ("es-419", "es"), ("pt-br", "pt-PT"), ("ko", "KO")):
             with self.subTest(saved=saved, wanted=wanted):
-                runs.check_language({"language": saved}, wanted, self.dir)
+                history.check_language({"language": saved}, wanted, self.dir)
 
     def test_a_different_language_conflicts_unless_forced(self):
         saved = {"language": "ko"}
 
         with self.assertRaisesRegex(errors.WorkflowError, "--force"):
-            runs.check_language(saved, "es", self.dir)
+            history.check_language(saved, "es", self.dir)
         with self.assertRaisesRegex(errors.WorkflowError, "different --output-dir"):
-            runs.check_language(saved, "es-mx", self.dir)
+            history.check_language(saved, "es-mx", self.dir)
         with patch("builtins.print") as printed:
-            runs.check_language(saved, "es", self.dir, force=True)  # no error
+            history.check_language(saved, "es", self.dir, force=True)  # no error
         self.assertIn("Switching", printed.call_args.args[0])
         with patch("builtins.print") as printed:
-            runs.check_language(saved, "ko-kr", self.dir, force=True)  # same language: no message
+            history.check_language(
+                saved, "ko-kr", self.dir, force=True
+            )  # same language: no message
         printed.assert_not_called()
-        runs.check_language({}, "es", self.dir)  # a new folder has no language yet
+        history.check_language({}, "es", self.dir)  # a new folder has no language yet
 
     def test_already_processed_counts_the_same_language_under_another_code(self):
         done = {"status": "complete", "language": "es"}
 
-        self.assertTrue(runs.already_processed(done, "es-MX"))
-        self.assertTrue(runs.already_processed({**done, "language": "es-419"}, "es"))
-        self.assertFalse(runs.already_processed(done, "ko"))
-        self.assertFalse(runs.already_processed({"status": "complete"}, "es"))
+        self.assertTrue(history.already_processed(done, "es-MX"))
+        self.assertTrue(history.already_processed({**done, "language": "es-419"}, "es"))
+        self.assertFalse(history.already_processed(done, "ko"))
+        self.assertFalse(history.already_processed({"status": "complete"}, "es"))
 
     def test_a_variant_kept_separate_has_its_code_at_the_end_of_its_folder_name(self):
         separate = options_for("zh-hans", "[languages]\nseparate_variants = zh\n")
         together = options_for("pt-br", "[languages]\nseparate_variants = zh\n")
 
-        self.assertEqual(runs.folder_suffix(separate), "__zh-hans")
-        self.assertEqual(runs.folder_suffix(together), "")
+        self.assertEqual(history.folder_suffix(separate), "__zh-hans")
+        self.assertEqual(history.folder_suffix(together), "")
 
     def test_language_and_old_layout_checks(self):
-        runs.check_language({}, "ko", self.dir)
-        runs.check_language({"language": "ko"}, "ko", self.dir)
+        history.check_language({}, "ko", self.dir)
+        history.check_language({"language": "ko"}, "ko", self.dir)
         with self.assertRaises(errors.WorkflowError):
-            runs.check_language({"language": "ko"}, "es", self.dir)
+            history.check_language({"language": "ko"}, "es", self.dir)
 
         (self.dir / "Reports").mkdir()
-        runs.check_layout(self.dir, ("MP3",))
+        history.check_layout(self.dir, ("MP3",))
         with self.assertRaises(errors.WorkflowError):
-            runs.check_layout(self.dir, ("Reports",))
+            history.check_layout(self.dir, ("Reports",))
 
     def test_old_layout_is_recognized_only_by_files_a_video_title_cannot_make(self):
         # Folders and files a new-layout video could have if its title were "audio",
@@ -260,15 +263,15 @@ class SavedStateTests(TempDirTestCase):
             (self.dir / name).mkdir()
         (self.dir / "audio.mp3").write_text("x")
 
-        runs.check_layout(self.dir, runs.OLD_VIDEO_MARKERS)
-        runs.check_layout(self.dir, runs.OLD_PLAYLIST_MARKERS)
+        history.check_layout(self.dir, history.OLD_VIDEO_MARKERS)
+        history.check_layout(self.dir, history.OLD_PLAYLIST_MARKERS)
 
         (self.dir / "youtube_url.txt").write_text("x")
         (self.dir / "Reports" / "_playlist_config.json").write_text("{}")
         with self.assertRaises(errors.WorkflowError):
-            runs.check_layout(self.dir, runs.OLD_VIDEO_MARKERS)
+            history.check_layout(self.dir, history.OLD_VIDEO_MARKERS)
         with self.assertRaises(errors.WorkflowError):
-            runs.check_layout(self.dir, runs.OLD_PLAYLIST_MARKERS)
+            history.check_layout(self.dir, history.OLD_PLAYLIST_MARKERS)
 
     def options(self, **more):
         return settings.Options("ko", [], False, None, "never", ("manual",), "srt", "bulk", **more)
@@ -278,54 +281,56 @@ class SavedStateTests(TempDirTestCase):
         forced = settings.Options(
             "ko", [], True, None, "never", ("manual",), "srt", "bulk", limit=2
         )
-        tally = runs.Tally()
+        tally = counting.Tally()
 
-        self.assertEqual(runs.choose_action(tally, options, True, "a"), "skip")
+        self.assertEqual(counting.choose_action(tally, options, True, "a"), "skip")
         self.assertEqual(tally.skipped, 1)
-        self.assertEqual(runs.choose_action(tally, options, False, "b"), "run")
+        self.assertEqual(counting.choose_action(tally, options, False, "b"), "run")
         tally.processed = 2
-        self.assertEqual(runs.choose_action(tally, options, False, "c"), "stop")
+        self.assertEqual(counting.choose_action(tally, options, False, "c"), "stop")
         # A forced run doesn't skip finished videos, but still stops at the limit.
-        self.assertEqual(runs.choose_action(tally, forced, True, "d"), "stop")
+        self.assertEqual(counting.choose_action(tally, forced, True, "d"), "stop")
 
     def test_without_a_limit_finished_videos_are_still_skipped_and_nothing_stops_the_run(self):
         options = self.options(limit=None)
-        tally = runs.Tally()
+        tally = counting.Tally()
         tally.processed = 500
 
-        self.assertEqual(runs.choose_action(tally, options, True, "a"), "skip")
-        self.assertEqual(runs.choose_action(tally, options, False, "b"), "run")
+        self.assertEqual(counting.choose_action(tally, options, True, "a"), "skip")
+        self.assertEqual(counting.choose_action(tally, options, False, "b"), "run")
 
     def test_a_rebuild_skips_nothing_but_still_stops_at_the_limit(self):
         rebuild = self.options(rebuild=True, limit=1)
-        tally = runs.Tally()
+        tally = counting.Tally()
 
-        self.assertEqual(runs.choose_action(tally, rebuild, True, "a"), "run")
+        self.assertEqual(counting.choose_action(tally, rebuild, True, "a"), "run")
         tally.processed = 1
-        self.assertEqual(runs.choose_action(tally, rebuild, True, "b"), "stop")
+        self.assertEqual(counting.choose_action(tally, rebuild, True, "b"), "stop")
 
     def test_a_forced_run_without_a_limit_skips_nothing(self):
         forced = settings.Options("ko", [], True, None, "never", ("manual",), "srt", "bulk")
 
-        self.assertEqual(runs.choose_action(runs.Tally(), forced, True, "a"), "run")
+        self.assertEqual(counting.choose_action(counting.Tally(), forced, True, "a"), "run")
 
     def test_already_processed_depends_on_status_language_and_retry(self):
         failed = {"status": "failed", "language": "ko"}
 
-        self.assertTrue(runs.already_processed({"status": "complete", "language": "ko"}, "ko"))
-        self.assertTrue(runs.already_processed(failed, "ko"))
-        self.assertFalse(runs.already_processed(failed, "ko", retry=True))
-        self.assertFalse(runs.already_processed(failed, "es"))
-        self.assertFalse(runs.already_processed({"status": "processing", "language": "ko"}, "ko"))
-        self.assertFalse(runs.already_processed({}, "ko"))
+        self.assertTrue(history.already_processed({"status": "complete", "language": "ko"}, "ko"))
+        self.assertTrue(history.already_processed(failed, "ko"))
+        self.assertFalse(history.already_processed(failed, "ko", retry=True))
+        self.assertFalse(history.already_processed(failed, "es"))
+        self.assertFalse(
+            history.already_processed({"status": "processing", "language": "ko"}, "ko")
+        )
+        self.assertFalse(history.already_processed({}, "ko"))
 
     def test_a_left_out_episode_counts_as_processed_unless_it_is_to_be_looked_at_again(self):
         left_out = {"status": "skipped", "language": "ko"}
 
-        self.assertTrue(runs.already_processed(left_out, "ko"))
-        self.assertTrue(runs.already_processed(left_out, "ko", retry=False, only_complete=True))
-        self.assertFalse(runs.already_processed(left_out, "ko", recheck_left_out=True))
-        self.assertFalse(runs.already_processed(left_out, "es"))  # another language: not done
+        self.assertTrue(history.already_processed(left_out, "ko"))
+        self.assertTrue(history.already_processed(left_out, "ko", retry=False, only_complete=True))
+        self.assertFalse(history.already_processed(left_out, "ko", recheck_left_out=True))
+        self.assertFalse(history.already_processed(left_out, "es"))  # another language: not done
 
     def test_options_say_when_left_out_episodes_are_looked_at_again(self):
         for more, expected in (
@@ -346,10 +351,10 @@ class SavedStateTests(TempDirTestCase):
         partial = {"status": "partial", "language": "ko"}
         failed = {"status": "failed", "language": "ko"}
 
-        self.assertTrue(runs.already_processed(done, "ko", only_complete=True))
-        self.assertFalse(runs.already_processed(partial, "ko", only_complete=True))
-        self.assertFalse(runs.already_processed(failed, "ko", only_complete=True))
-        self.assertTrue(runs.already_processed(partial, "ko"))  # with a limit they still count
+        self.assertTrue(history.already_processed(done, "ko", only_complete=True))
+        self.assertFalse(history.already_processed(partial, "ko", only_complete=True))
+        self.assertFalse(history.already_processed(failed, "ko", only_complete=True))
+        self.assertTrue(history.already_processed(partial, "ko"))  # with a limit they still count
 
 
 class TranscriptErrorTests(unittest.TestCase):

@@ -7,7 +7,8 @@ from pathlib import Path
 
 from helpers import FakeToolsTestCase
 
-from lingq_videos.naming import names as naming
+from immersion_extract import limits
+from immersion_extract.naming import names as naming
 
 STEM = "Mi Historia 오늘의 이야기"
 LONG_TITLE_STEMS = {
@@ -177,7 +178,7 @@ class SingleVideoTests(SingleVideoTestCase):
             for file in folder.iterdir():
                 if file.suffix in (".mp3", ".srt"):
                     episode_stems.add(file.stem)
-                    self.assertLessEqual(naming.byte_size(file.stem), naming.MAX_NAME_BYTES)
+                    self.assertLessEqual(naming.byte_size(file.stem), limits.MAX_TITLE_BYTES)
         self.assertEqual(episode_stems, LONG_TITLE_STEMS)
 
         self.out = self.root / "bulk"
