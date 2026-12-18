@@ -21,3 +21,7 @@ immersion-extract --playlist 'https://example.org/feed/podcast/' -l es
 - **Names.** The show's folder is named after the show, ending in a short code. Two episodes with the same title are told apart by their publish date, like `Title [2024-01-05]`.
 
 Podcast lessons are uploaded to LingQ like any others, but without a video. Each gets a link to the episode's web page as its source instead (see [Uploading to LingQ](uploading.md#uploading-to-lingq)). Settings can differ between YouTube and podcasts; see [Settings for each source](settings.md#settings-for-each-source).
+
+## Naming a direct audio link
+
+A link to an audio file says nothing about the episode, so it is named by the title in the file's tags (read from its first 256 KB, so MP3 files, and M4A files whose tags come first), or else by the file's name. To choose the name, put it after the link in the URL list with ` |`: `https://example.org/audio/ep-12.mp3 | Episode 12: Title`. A title you give wins over the tags, and only applies to direct audio links.

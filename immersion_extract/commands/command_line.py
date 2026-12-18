@@ -33,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
         "Each episode becomes an audio file and an SRT (from the captions or transcript the\n"
         "source has, or transcribed with MacWhisper) that can be imported into LingQ, or\n"
         "uploaded to a LingQ course for you.",
-        epilog=f"""commands (add --help after either for its options):
+        epilog=f"""commands (add --help after any of them for its options):
   {prog} split FOLDER       split episodes that are too big for LingQ into parts
   {prog} upload FOLDER      send a finished playlist or batch folder to a LingQ course
   {prog} courses [TEXT]     list your LingQ courses and their numbers
@@ -44,6 +44,9 @@ examples:
 
   # the same, then upload it to a LingQ course named like the playlist
   {prog} --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --upload
+
+  # the same, but split the episodes LingQ would refuse for their size or length, then upload
+  {prog} --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --split --upload
 
   # a podcast show, from its Apple Podcasts link or its feed address
   {prog} --playlist 'https://podcasts.apple.com/us/podcast/radio-ambulante/id527614348' -l es
@@ -200,8 +203,8 @@ variable, or api_key under [lingq] in {CONFIG_FILENAME}.""",
     splitting.add_argument(
         "--split",
         action=argparse.BooleanOptionalAction,
-        help="Split episodes whose audio is too big for LingQ into parts after downloading, or "
-        f"not (--no-split). Default: split_bulk or split_episode under [split] in "
+        help="Split episodes whose audio is over LingQ's size or length limit into parts after "
+        f"downloading, or not (--no-split). Default: split_bulk or split_episode under [split] in "
         f"{CONFIG_FILENAME}, whichever matches the layout, else no. With upload on too, the "
         "parts are what gets uploaded",
     )

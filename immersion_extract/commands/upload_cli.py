@@ -28,11 +28,12 @@ def build_upload_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Upload the audio/SRT pairs of a finished playlist or batch folder to LingQ "
-        "as the lessons of a course,\neach with its YouTube video or source link. "
-        "Lessons already in the course are skipped, so it is safe to run again.\n\n"
-        "The API key comes from the LINGQ_API_KEY "
-        f"environment variable, or api_key under [lingq] in {CONFIG_FILENAME}.",
+        description="Upload the audio/SRT pairs of a finished playlist or batch folder to LingQ\n"
+        "as the lessons of a course, each with its YouTube video or source link. An episode\n"
+        "that was split (see the split command) is sent as its parts. Lessons already in the\n"
+        "course are skipped, so it is safe to run again.\n\n"
+        "The API key comes from the LINGQ_API_KEY environment variable, or api_key under\n"
+        f"[lingq] in {CONFIG_FILENAME}.",
         epilog=f"""examples:
   # see what would be sent, without sending anything
   {prog} 'My Playlist__PLAYLIST_ID' --dry-run

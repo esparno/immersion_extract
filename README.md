@@ -20,18 +20,13 @@ Import the audio and SRT pairs from `LingQ_Bulk_Import/`, inside the playlist's 
 
 ## Features
 
-- Process a YouTube playlist, a podcast show (an Apple Podcasts link or an RSS feed), or a text file of individual episode links that can mix all of these.
-- Get one audio file and one SRT per episode, with matching names.
-- Choose when MacWhisper runs and which transcript is preferred.
-- Works with the free or Pro version of MacWhisper, with your choice of model for each language.
-- Organize output as one folder of audio/SRT pairs for bulk import, or a folder per video.
-- Work through long lists in steps with `--limit`.
+- Process a YouTube playlist, a podcast show (Apple Podcasts or an RSS feed), or a list of episode links that can mix all of these.
+- One audio file and one SRT per episode, with matching names: in one folder for bulk import, or a folder per episode.
+- Use the captions or transcript a source already has, or transcribe with MacWhisper (free or Pro): choose when it runs, which transcript is preferred and the model for each language.
+- Readable timed subtitles from MacWhisper's output, without paraphrasing the speech.
+- Work through long lists in steps (`--limit`), keep what is downloaded so reruns don't repeat work, and carry on when an episode fails.
+- Split episodes that are too big for LingQ into parts, and upload to a LingQ course (`--split`, `--upload`, or the `split` and `upload` commands).
 - Set your defaults in a `config.ini` file.
-- Regroup short MacWhisper segments into readable timed subtitles without paraphrasing the recognized speech.
-- Keep the original captions and MacWhisper output, so reruns don't repeat finished work.
-- Continue with other videos when an episode fails.
-- Split an episode that is too big for LingQ into parts at the pauses in the speech (`--split`, or later with `split`).
-- Upload to a LingQ course automatically after downloading (`--upload`), or later with `upload`.
 
 ## More documentation
 
@@ -75,14 +70,10 @@ This adds a command named `immersion-extract` that works from any folder. It is 
 
 - The command goes in `~/.local/bin`. If that folder isn't on your `PATH`, the script tells you the line to add.
 - `bash install.sh --dir FOLDER` puts the command in a different folder.
-- **Tab completion (zsh and bash).** The script also links the completion file for the shell you use, so Tab completes the options, the `split`, `upload` and `courses` commands, and fixed choices such as `--layout`. Open a new terminal window after installing.
-  - **zsh:** `completions/_immersion-extract` goes in oh-my-zsh's `custom/completions` folder if you have oh-my-zsh, otherwise in `~/.zsh/completions` (the script then tells you the `fpath=(...)` line that folder needs in `~/.zshrc`, above the line that runs `compinit`).
-  - **bash:** `completions/immersion-extract.bash` goes where the `bash-completion` package looks (`~/.local/share/bash-completion/completions`). Bash loads it by itself if that package is installed (on a Mac: `brew install bash-completion@2`); otherwise the script prints a `source` line to add to `~/.bash_profile`. It works with the bash 3.2 that macOS includes.
-  - `--zsh-completions-dir FOLDER` and `--bash-completions-dir FOLDER` put a file in a different folder, and are how to get one for a shell that isn't your login shell.
-  - If you add an option to the program, add it to both files; a test fails when they disagree with it.
+- **Tab completion (zsh and bash).** The script also links the completion file for the shell you use, so Tab completes the options, the `split`, `upload` and `courses` commands, and fixed choices such as `--layout`. Open a new terminal window after installing. For zsh it goes in oh-my-zsh's `custom/completions` or in `~/.zsh/completions` (the script says if `~/.zshrc` needs a line added); for bash it goes in `~/.local/share/bash-completion/completions` (on a Mac, `brew install bash-completion@2` makes bash load it). `bash install.sh --help` lists the options for other folders and shells.
 - `bash install.sh --uninstall` removes the command and its tab completion (pass the same `--...-completions-dir` if you used one).
 
-You can also skip this step and run `immersion-extract` from the project folder instead of `immersion-extract`.
+You can also skip this step and run `./run_immersion_extract.sh` from the project folder instead of `immersion-extract`.
 
 ### 2. Install command-line tools
 
@@ -126,13 +117,7 @@ All required executables must be on your `PATH`. Before starting a large playlis
 immersion-extract --playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --language es
 ```
 
-Short aliases are also supported:
-
-```bash
-immersion-extract --pl 'https://www.youtube.com/playlist?list=PLAYLIST_ID' -l ko
-```
-
-Replace `PLAYLIST_ID` with a real playlist ID. The script processes accessible, unique video IDs in playlist order. Invalid or unavailable entries may be skipped or reported as failed. Completed episodes are retained if others fail.
+Replace `PLAYLIST_ID` with a real playlist ID. Videos are processed in playlist order; invalid or unavailable entries may be skipped or reported as failed, and completed episodes are kept if others fail. `--pl` and `-l` are short forms of `--playlist` and `--language`.
 
 ### Process a podcast show
 
@@ -153,11 +138,12 @@ Copy the example list, then add one link per line:
 cp episode_urls.example.txt episode_urls.txt
 ```
 
-Each line can be a YouTube video, an Apple Podcasts episode link (the kind with `?i=` at the end) or a direct link to an episode's audio, mixed in any order. Any address that isn't a YouTube or Apple Podcasts link is treated as the audio file of one episode, whatever it ends with. A feed address is a whole show, so it belongs after `--playlist`: in the list it fails with a message, since the address turns out not to be audio. The list used to be called `youtube_urls.txt`: that name still works, with a note, if the new one doesn't exist.
+Each line can be a YouTube video, an Apple Podcasts episode link (the kind with `?i=` at the end) or a direct link to an episode's audio, mixed in any order. Any other address is treated as the audio file of one episode, whatever it ends with; a feed address is a whole show, so it belongs after `--playlist`. A direct audio link can be followed by ` |` and a title that names the episode: `https://example.org/audio/ep-12.mp3 | Episode 12: Title` ([how such links are named otherwise](docs/podcasts.md#naming-a-direct-audio-link)).
 
-**Naming a direct audio link.** A link to an audio file says nothing about the episode, so it is named by the title in the file's tags (read from its first 256 KB, so MP3 files, and M4A files whose tags come first), or else by the file's name. To choose the name, put it after the link with ` |`: `https://example.org/audio/ep-12.mp3 | Episode 12: Title`. A title you give wins over the tags, and only applies to direct audio links.
-
-Blank lines and lines beginning with `#` are ignored. Duplicate links are skipped. A video URL containing `&list=...` still processes just that video in URL-list mode. The same episode reached by two different kinds of link (say an Apple link and its direct MP3 link) is not recognized as the same, so avoid listing it twice.
+- Blank lines and lines beginning with `#` are ignored, and duplicate links are skipped.
+- A video URL containing `&list=...` still processes just that video.
+- The same episode reached by two kinds of link (an Apple link and its direct MP3 link) isn't recognized as the same, so list it once.
+- The list used to be called `youtube_urls.txt`; that name still works, with a note, if `episode_urls.txt` doesn't exist.
 
 ```bash
 # Use the language set in config.ini
@@ -186,7 +172,7 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--reverse` / `--no-reverse` | Process the episodes last to first; with `--limit`, the limit counts from the end of the list | `config.ini` setting, else off |
 | `--retry` | With `--limit`, retry episodes that failed or only partly worked; also look again at episodes an earlier run left out | Off |
 | `--allow-short-audio` | Don't leave out a podcast episode whose audio is much shorter than its feed says; use it when the feed's numbers are wrong | Off |
-| `--rebuild` | Process episodes an earlier run finished again, reusing the downloads and transcripts already saved, so changed settings apply to them (see below) | Off |
+| `--rebuild` | Process episodes an earlier run finished again, reusing the downloads and transcripts already saved, so changed settings apply to them (see [Rerunning](docs/troubleshooting.md#rerunning-and-recovering-from-failures)) | Off |
 | `--layout {bulk,episode}` | Organize output as one folder of pairs, or a folder per episode | `config.ini` setting, else `bulk` for playlists and `episode` for URL lists |
 | `--batch-name NAME` | Folder name for a URL-list run with the bulk layout | The first episode's title |
 | `--any-language` | Process podcast shows and episodes that seem to be in another language than `--language` (with a warning) instead of stopping or leaving them out | Off |
@@ -199,7 +185,6 @@ Playlist mode and a positional URL-list file are mutually exclusive. Quote URLs 
 | `--upload` / `--no-upload` | Upload the episodes to LingQ after downloading, or not (see [Uploading to LingQ](docs/uploading.md#uploading-to-lingq)) | `upload_bulk` or `upload_episode` under `[lingq]`, whichever matches the layout, else off |
 | `--upload-all` | Also upload episodes from earlier runs that are not in the course yet, first (turns uploading on) | Off |
 | `--course-name NAME`, `--course-id ID` | The LingQ course to upload to, by name (added to if it exists, made if not) or by number | The playlist or batch name; required for a URL list in the episode layout |
-| `--help`, `-h` | Show help and exit | — |
 
 Supported browsers: `chrome`, `firefox`, `safari`, `brave`, `edge`. The browser selection and `--no-browser-cookies` options are mutually exclusive.
 
@@ -233,10 +218,10 @@ immersion-extract --layout bulk --batch-name "Week 1"
 
 ### YouTube authentication
 
-The script passes `--cookies-from-browser chrome` to yt-dlp by default for metadata, audio and subtitle requests. Use a browser profile that can access the videos; macOS may request keychain or cookie database permissions. The script does not export a cookie file. Browser login is not a guarantee that YouTube will permit a download.
+The tool passes `--cookies-from-browser chrome` to yt-dlp by default for metadata, audio and subtitle requests. Use a browser profile that can access the videos; macOS may request keychain or cookie database permissions. It does not export a cookie file. Browser login is not a guarantee that YouTube will permit a download.
 
-The script also passes `--ignore-config`, so options in your global yt-dlp configuration do not automatically affect it.
-
+It also passes `--ignore-config`, so options in your global yt-dlp configuration do not automatically affect it.
+  
 ## Responsible use
 
 Only download and process content you have permission to use. Respect copyright, platform terms and access restrictions. This project is licensed under the [MIT License](LICENSE).

@@ -16,6 +16,8 @@ The code is in the `immersion_extract/` package, in folders by job:
 | `limits.py` | What LingQ accepts (title, file, length and request sizes), in one place |
 | `tools.py`, `files.py`, `errors.py` | Running and checking the external programs, and small shared helpers |
 
+If you add an option to the program, add it to both tab-completion files (`completions/_immersion-extract` and `completions/immersion-extract.bash`); a test fails when they disagree with the program.
+
 Format and check the code with [ruff](https://docs.astral.sh/ruff/) (its settings are in `pyproject.toml`):
 
 ```bash

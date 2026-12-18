@@ -22,12 +22,12 @@ def build_split_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Split the episodes of a finished folder whose audio is too big for LingQ "
-        "(which refuses audio files over 200 MB or 120 minutes) into the fewest equal parts "
-        "that fit, each with its own SRT. The cuts are made in the gaps between subtitles and "
-        "the audio is copied, not re-encoded. The upload then sends the parts instead of the "
-        "episode. Episodes already split, and episodes that fit, are left alone, so it is safe "
-        "to run again.",
+        description="Split the episodes of a finished folder whose audio is too big for LingQ\n"
+        "(it refuses audio over 200 MB or 120 minutes) into the fewest equal parts that fit,\n"
+        "each with its own SRT. The cuts are made in the gaps between subtitles and the audio\n"
+        "is copied, not re-encoded. The upload then sends the parts instead of the episode.\n"
+        "Episodes already split, and episodes that fit, are left alone, so it is safe to run\n"
+        "again.",
         epilog=f"""examples:
   # split what is too big in a playlist or batch folder
   {prog} 'My Playlist__PLAYLIST_ID'

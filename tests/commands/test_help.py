@@ -49,7 +49,7 @@ class HelpTests(unittest.TestCase):
         self.assertIn(f"{PROG} split FOLDER", text)
         self.assertIn(f"{PROG} upload FOLDER", text)
         self.assertIn(f"{PROG} courses [TEXT]", text)
-        self.assertIn("--help after either", text)
+        self.assertIn("--help after any of them", text)
 
     def test_the_main_help_says_where_defaults_and_the_api_key_come_from(self):
         text = self.parsers["main"].format_help()
