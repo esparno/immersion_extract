@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .errors import WorkflowError
 from .files import MIB
-from .languages import (
+from .transcripts.languages import (
     LANGUAGE_RE,
     LanguageProfile,
     LanguageSettings,
@@ -18,7 +18,7 @@ from .languages import (
     language_code,
     parse_language_sections,
 )
-from .splitting import DEFAULT_MAX_AUDIO_MB, limit_bytes
+from .lingq.splitting import DEFAULT_MAX_AUDIO_MB, limit_bytes
 
 # The folder holding config.ini and episode_urls.txt.
 PROJECT_DIR = Path(__file__).resolve().parent.parent

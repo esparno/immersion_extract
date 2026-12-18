@@ -9,8 +9,8 @@ from datetime import datetime
 from email.utils import parsedate_to_datetime
 from urllib import parse
 
-from .errors import WorkflowError
-from .files import clean_title
+from ..errors import WorkflowError
+from ..files import clean_title
 
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
 PODCAST = "{https://podcastindex.org/namespace/1.0}"

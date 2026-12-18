@@ -11,15 +11,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from . import tools
-from .errors import WorkflowError
-from .files import clean_title, is_valid_file, save_text_atomic
-from .languages import LanguageProfile, base_language
-from .subtitles import parse_srt
+from .. import tools
+from ..errors import WorkflowError
+from ..files import clean_title, is_valid_file, save_text_atomic
+from ..transcripts.languages import LanguageProfile, base_language
+from ..transcripts.subtitles import parse_srt
 
 if TYPE_CHECKING:
-    from .episode import Transcripts
-    from .settings import Options
+    from ..episode import Transcripts
+    from ..settings import Options
 
 
 # The two kinds of YouTube captions.

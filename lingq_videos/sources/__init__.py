@@ -15,8 +15,8 @@ from . import podcast, youtube
 from .shows import Show
 
 if TYPE_CHECKING:
-    from .episode import Transcripts
-    from .settings import Options
+    from ..episode import Transcripts
+    from ..settings import Options
 
 
 @runtime_checkable

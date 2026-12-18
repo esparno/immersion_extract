@@ -7,7 +7,7 @@ from pathlib import Path
 from fake_podcast import FakePodcastHost, episode
 from helpers import ROOT  # noqa: F401  (makes lingq_videos importable)
 
-from lingq_videos import fetch
+from lingq_videos.sources import fetch
 from lingq_videos.errors import WorkflowError
 
 

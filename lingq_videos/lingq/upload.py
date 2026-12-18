@@ -14,11 +14,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from . import lingq_api, sources, splitting
-from . import names as naming
-from . import youtube
-from .errors import WorkflowError
-from .files import (
+from . import lingq_api, splitting
+from .. import sources
+from ..naming import names as naming
+from ..sources import youtube
+from ..errors import WorkflowError
+from ..files import (
     AUDIO_SUFFIXES,
     BULK_FOLDER,
     EXTRAS_FOLDER,
@@ -28,7 +29,7 @@ from .files import (
     safe_name,
 )
 from .lingq_api import CourseLesson, NotFoundError, RequestTooLargeError
-from .renaming import PENDING_FILE, load_pending
+from ..naming.renaming import PENDING_FILE, load_pending
 
 # LingQ refuses requests of about 200 MiB (202 MB went through in tests, 228 MB did not),
 # so requests are kept a little under that.

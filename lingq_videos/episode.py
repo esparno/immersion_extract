@@ -6,8 +6,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import macwhisper, sources, tools
-from .quality import audit
+from .transcripts import macwhisper
+from . import sources, tools
+from .transcripts.quality import audit
 from .errors import ProRequiredError, SkipEpisode
 from .files import (
     REPORT_FILE,
@@ -19,10 +20,10 @@ from .files import (
     utc_now,
     write_json,
 )
-from .grouping import count_overlong_cues, group_macwhisper_cues
-from .languages import LanguageProfile, same_language
+from .transcripts.grouping import count_overlong_cues, group_macwhisper_cues
+from .transcripts.languages import LanguageProfile, same_language
 from .settings import TRANSCRIPT_FORMATS, Options
-from .subtitles import Cue, render_srt
+from .transcripts.subtitles import Cue, render_srt
 
 
 class Transcripts:

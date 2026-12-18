@@ -20,7 +20,7 @@ from typing import Any
 from urllib import error, parse
 from urllib.request import Request, urlopen
 
-from .errors import WorkflowError
+from ..errors import WorkflowError
 
 API_KEY_VARIABLE = "LINGQ_API_KEY"
 BASE_URL_VARIABLE = "LINGQ_API_BASE"  # only for tests: where requests are sent

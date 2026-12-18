@@ -11,8 +11,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .errors import WorkflowError
-from .files import AUDIO_SUFFIXES, REPORT_FILE, episode_dirs, read_saved_json, write_json
+from ..errors import WorkflowError
+from ..files import AUDIO_SUFFIXES, REPORT_FILE, episode_dirs, read_saved_json, write_json
 from .names import plan_names, tagged_name
 
 PENDING_FILE = "pending_names.json"

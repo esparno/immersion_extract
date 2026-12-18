@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import autoupload, sources, splitting, upload
+from .lingq import autoupload, splitting, upload
+from . import sources
 from .episode import process_episode
 from .errors import ProRequiredError, WorkflowError
 from .files import (
@@ -25,9 +26,9 @@ from .files import (
     utc_now,
     write_json,
 )
-from .languages import same_language
-from .names import shorten_title, tagged_name
-from .renaming import PENDING_FILE, finalize_names, load_pending
+from .transcripts.languages import same_language
+from .naming.names import shorten_title, tagged_name
+from .naming.renaming import PENDING_FILE, finalize_names, load_pending
 from .settings import Options
 
 

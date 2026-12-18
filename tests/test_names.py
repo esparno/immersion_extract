@@ -6,7 +6,7 @@ import unittest
 
 import helpers  # noqa: F401  (puts the project root on sys.path)
 
-from lingq_videos import names
+from lingq_videos.naming import names
 
 LIMIT = names.MAX_NAME_BYTES
 

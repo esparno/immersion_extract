@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 from fake_lingq import make_bulk_folder
 
-from lingq_videos import lingq_api, upload
+from lingq_videos.lingq import lingq_api, upload
 from lingq_videos.errors import WorkflowError
-from lingq_videos.lingq_api import CourseLesson, NotFoundError
+from lingq_videos.lingq.lingq_api import CourseLesson, NotFoundError
 
 WATCH = "https://www.youtube.com/watch?v="
 

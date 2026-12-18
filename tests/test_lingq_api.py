@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fake_lingq import KEY, UploadTestCase, parse_multipart
 
-from lingq_videos import lingq_api, upload
+from lingq_videos.lingq import lingq_api, upload
 from lingq_videos.errors import WorkflowError
 
 

@@ -14,7 +14,7 @@ import dataclasses
 import re
 import unicodedata
 
-from .files import safe_name
+from ..files import safe_name
 
 MAX_NAME_BYTES = 60
 UNIQUE_CAP = 36  # the part that tells episodes apart is kept up to this size

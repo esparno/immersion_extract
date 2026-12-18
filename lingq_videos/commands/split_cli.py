@@ -6,12 +6,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import splitting
-from .errors import WorkflowError
-from .files import EXTRAS_FOLDER, MIB, read_saved_json
-from .renaming import PENDING_FILE, load_pending
-from .settings import CONFIG_FILENAME, PROJECT_DIR, command_name, load_settings
-from .tools import ensure_tools
+from ..lingq import splitting
+from ..errors import WorkflowError
+from ..files import EXTRAS_FOLDER, MIB, read_saved_json
+from ..naming.renaming import PENDING_FILE, load_pending
+from ..settings import CONFIG_FILENAME, PROJECT_DIR, command_name, load_settings
+from ..tools import ensure_tools
 from .upload_cli import find_folder
 
 

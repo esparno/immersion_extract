@@ -8,8 +8,9 @@ from unittest.mock import patch
 
 from helpers import FakeToolsTestCase
 
-from lingq_videos import names as naming
-from lingq_videos import errors, runs, settings, youtube
+from lingq_videos.naming import names as naming
+from lingq_videos import errors, runs, settings
+from lingq_videos.sources import youtube
 
 
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLTEST123"

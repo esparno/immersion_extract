@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .errors import WorkflowError
+from ..errors import WorkflowError
 from .subtitles import Cue, parse_srt
 
 

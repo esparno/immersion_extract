@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, TypedDict
 
-from .errors import WorkflowError
+from ..errors import WorkflowError
 
 
 SRT_TIME_RE = re.compile(

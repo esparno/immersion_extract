@@ -9,7 +9,7 @@ from typing import Any
 from urllib import parse
 
 from . import fetch
-from .errors import WorkflowError
+from ..errors import WorkflowError
 
 BASE_VARIABLE = "APPLE_PODCASTS_API"  # only for tests: where lookups are sent
 DEFAULT_BASE = "https://itunes.apple.com"

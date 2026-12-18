@@ -12,7 +12,8 @@ from unittest import mock
 from fake_podcast import FakePodcastHost, episode
 from helpers import ROOT  # noqa: F401  (makes lingq_videos importable)
 
-from lingq_videos import apple, podcast, settings, sources, tools
+from lingq_videos.sources import apple, podcast
+from lingq_videos import settings, sources, tools
 from lingq_videos.errors import SkipEpisode, WorkflowError
 
 APPLE_SHOW = "https://podcasts.apple.com/us/podcast/mi-podcast/id647849954"

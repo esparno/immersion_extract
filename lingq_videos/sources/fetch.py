@@ -9,7 +9,7 @@ from typing import Any
 from urllib import error, parse
 from urllib.request import Request, urlopen
 
-from .errors import WorkflowError
+from ..errors import WorkflowError
 
 USER_AGENT = "immersion-extract"
 TIMEOUT_SECONDS = 60

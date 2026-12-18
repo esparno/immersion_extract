@@ -537,28 +537,18 @@ Episodes are processed one at a time. If errors repeat, fix the issue, test one 
 
 ## Development and tests
 
-The code is in the `lingq_videos/` package, one module per job:
+The code is in the `lingq_videos/` package, in folders by job:
 
-| Module | What it does |
+| Where | What it does |
 | --- | --- |
-| `cli.py` | The command line |
+| `commands/` | The commands: `cli.py` (the download command and the entry point), `split_cli.py` (`split`) and `upload_cli.py` (`upload` and `courses`) |
+| `runs.py`, `episode.py` | A whole run (a playlist, a batch of URLs or a list of videos), and one episode: its audio, transcripts and chosen SRT |
 | `settings.py` | `config.ini` and the choices for one run |
-| `runs.py` | A whole run: a playlist, a batch of URLs, or a list of videos |
-| `episode.py` | One episode: its audio, transcripts and chosen SRT |
-| `youtube.py`, `tools.py` | Talking to YouTube and the external programs |
-| `sources.py`, `shows.py` | What a source of episodes has to provide, and which source a link belongs to |
-| `podcast.py`, `feeds.py`, `apple.py`, `fetch.py` | Podcasts: Apple links and lookups, reading RSS feeds, and downloading audio over plain HTTP |
-| `macwhisper.py` | Running MacWhisper and reading its output |
-| `subtitles.py`, `grouping.py`, `quality.py` | Reading, joining and checking subtitles |
-| `names.py` | Short, unique file names that fit LingQ's title limit |
-| `renaming.py` | Giving a bulk run's files their final, shortened names at the end of the run |
-| `languages.py` | Language codes and the per-language settings in `config.ini` |
-| `upload.py` | Reading a folder into lessons, planning what the course still needs, sending it and adding YouTube links |
-| `autoupload.py` | Uploading as part of a download run: the first line, the course check, and what gets sent |
-| `lingq_api.py` | Talking to LingQ: the API key, courses, lessons and the import request |
-| `splitting.py`, `split_cli.py` | Splitting an episode that is too big for LingQ into parts, and the `split` command |
-| `upload_cli.py` | The `upload` and `courses` commands |
-| `files.py`, `errors.py` | Small shared helpers |
+| `sources/` | Where episodes come from. `__init__.py` says what a source has to provide and which source a link belongs to; `youtube.py` for YouTube; `podcast.py`, `feeds.py`, `apple.py` and `fetch.py` for podcasts (Apple links and lookups, RSS feeds, and downloading audio over plain HTTP); `shows.py` for a show's episode list |
+| `transcripts/` | `macwhisper.py` runs MacWhisper and reads its output; `subtitles.py`, `grouping.py` and `quality.py` read, join and check subtitles; `languages.py` has language codes and the per-language settings in `config.ini` |
+| `naming/` | `names.py` makes short, unique file names that fit LingQ's title limit; `renaming.py` gives a bulk run's files their final names at the end of the run |
+| `lingq/` | Everything about LingQ: `lingq_api.py` talks to it (the API key, courses, lessons and the import request); `upload.py` reads a folder into lessons, plans what the course still needs, sends it and adds links; `autoupload.py` uploads as part of a download run; `splitting.py` splits an episode that is too big for LingQ into parts |
+| `tools.py`, `files.py`, `errors.py` | Running the external programs, and small shared helpers |
 
 Format and check the code with [ruff](https://docs.astral.sh/ruff/) (its settings are in `pyproject.toml`):
 

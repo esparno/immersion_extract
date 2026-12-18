@@ -57,7 +57,7 @@ speaker_labels = 화자
 
 def profile_for(code):
     """The language profile for a code, with the baseline settings above."""
-    from lingq_videos.languages import resolve_profile
+    from lingq_videos.transcripts.languages import resolve_profile
     from lingq_videos.settings import load_settings
 
     with tempfile.TemporaryDirectory() as directory:

@@ -8,9 +8,10 @@ from unittest import mock
 
 from fake_lingq import COURSE_ID, TWO_PER_REQUEST, UploadTestCase
 
-from lingq_videos import upload, youtube
+from lingq_videos.lingq import upload
+from lingq_videos.sources import youtube
 from lingq_videos.errors import WorkflowError
-from lingq_videos.lingq_api import CourseLesson
+from lingq_videos.lingq.lingq_api import CourseLesson
 
 WATCH = "https://www.youtube.com/watch?v="
 

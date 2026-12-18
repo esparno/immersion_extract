@@ -7,7 +7,7 @@ from pathlib import Path
 
 from helpers import FakeToolsTestCase
 
-from lingq_videos import names as naming
+from lingq_videos.naming import names as naming
 
 STEM = "Mi Historia 오늘의 이야기"
 LONG_TITLE_STEMS = {

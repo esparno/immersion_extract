@@ -7,8 +7,8 @@ from pathlib import Path
 
 from fake_lingq import COURSE_ID, UploadTestCase
 
-from lingq_videos import autoupload, upload
-from lingq_videos.lingq_api import CourseLesson
+from lingq_videos.lingq import autoupload, upload
+from lingq_videos.lingq.lingq_api import CourseLesson
 from lingq_videos.settings import Options, UploadChoices
 
 PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLTEST123"

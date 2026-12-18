@@ -6,12 +6,13 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import macwhisper, sources
-from .errors import WorkflowError
-from .languages import TESTED_LANGUAGES, resolve_profile
-from .lingq_api import find_api_key
-from .runs import process_playlist, process_url_batch, process_url_list
-from .settings import (
+from ..transcripts import macwhisper
+from .. import sources
+from ..errors import WorkflowError
+from ..transcripts.languages import TESTED_LANGUAGES, resolve_profile
+from ..lingq.lingq_api import find_api_key
+from ..runs import process_playlist, process_url_batch, process_url_list
+from ..settings import (
     CONFIG_FILENAME,
     DEFAULT_MACWHISPER,
     DEFAULT_OUTPUT_DIR,
@@ -31,8 +32,8 @@ from .settings import (
     source_choices,
 )
 from .split_cli import split_command
-from .splitting import limit_bytes
-from .tools import ensure_tools
+from ..lingq.splitting import limit_bytes
+from ..tools import ensure_tools
 from .upload_cli import courses_command, upload_command
 
 

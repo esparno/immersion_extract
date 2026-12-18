@@ -16,16 +16,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib import parse
 
-from . import apple, feeds, fetch, tools
-from .errors import SkipEpisode, WorkflowError
-from .files import MIB, clean_title, is_valid_file, save_text_atomic
-from .languages import LanguageProfile, same_language
-from .subtitles import parse_srt, vtt_to_srt
+from . import apple, feeds, fetch
+from .. import tools
+from ..errors import SkipEpisode, WorkflowError
+from ..files import MIB, clean_title, is_valid_file, save_text_atomic
+from ..transcripts.languages import LanguageProfile, same_language
+from ..transcripts.subtitles import parse_srt, vtt_to_srt
 from .shows import Show
 
 if TYPE_CHECKING:
-    from .episode import Transcripts
-    from .settings import Options
+    from ..episode import Transcripts
+    from ..settings import Options
 
 NAME = "podcast"
 YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")

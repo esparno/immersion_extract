@@ -7,11 +7,11 @@ import os
 import sys
 from pathlib import Path
 
-from . import lingq_api, upload
-from .errors import WorkflowError
-from .lingq_api import find_api_key
-from .settings import CONFIG_FILENAME, PROJECT_DIR, command_name, language_argument, load_settings
-from .upload import DEFAULT_REQUEST_MB, MIB, Target
+from ..lingq import lingq_api, upload
+from ..errors import WorkflowError
+from ..lingq.lingq_api import find_api_key
+from ..settings import CONFIG_FILENAME, PROJECT_DIR, command_name, language_argument, load_settings
+from ..lingq.upload import DEFAULT_REQUEST_MB, MIB, Target
 
 
 def _prog(command: str) -> str:

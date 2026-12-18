@@ -8,7 +8,9 @@ from pathlib import Path
 import helpers  # noqa: F401  (puts the project root on sys.path)
 from helpers import profile_for
 
-from lingq_videos import errors, files, grouping, macwhisper, quality, subtitles, youtube
+from lingq_videos import errors, files
+from lingq_videos.transcripts import grouping, macwhisper, quality, subtitles
+from lingq_videos.sources import youtube
 
 
 def cue(start, end, text, speaker=None):

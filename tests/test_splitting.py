@@ -10,11 +10,13 @@ from unittest import mock
 
 import helpers  # noqa: F401  (puts the project root on sys.path)
 
-from lingq_videos import names, splitting, tools
+from lingq_videos.naming import names
+from lingq_videos.lingq import splitting
+from lingq_videos import tools
 from lingq_videos.errors import WorkflowError
 from lingq_videos.files import MIB
-from lingq_videos.splitting import Episode
-from lingq_videos.subtitles import parse_srt
+from lingq_videos.lingq.splitting import Episode
+from lingq_videos.transcripts.subtitles import parse_srt
 
 CUE_SECONDS = 10
 GAP_SECONDS = 1

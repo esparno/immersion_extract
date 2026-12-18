@@ -7,8 +7,8 @@ from pathlib import Path
 
 import helpers  # noqa: F401  (puts the project root on sys.path)
 
-from lingq_videos import names as naming
-from lingq_videos import renaming
+from lingq_videos.naming import names as naming
+from lingq_videos.naming import renaming
 
 SHARED = "Homenaje a las mujeres de El Colegio de México por"
 TITLES = {

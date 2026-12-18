@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .errors import WorkflowError
+from ..errors import WorkflowError
 from .languages import LanguageProfile
 from .subtitles import Cue, validate_cues
 

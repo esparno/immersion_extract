@@ -11,7 +11,7 @@ from pathlib import Path
 
 from helpers import ROOT
 
-from lingq_videos import cli, split_cli, upload_cli
+from lingq_videos.commands import cli, split_cli, upload_cli
 
 COMPLETION = ROOT / "completions" / "_immersion-extract"
 BASH_COMPLETION = ROOT / "completions" / "immersion-extract.bash"

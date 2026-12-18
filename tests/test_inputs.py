@@ -14,21 +14,11 @@ from unittest.mock import patch
 import helpers
 from helpers import profile_for
 
-from lingq_videos import (
-    quality,
-    cli,
-    errors,
-    files,
-    grouping,
-    languages,
-    macwhisper,
-    names as naming,
-    runs,
-    settings,
-    subtitles,
-    tools,
-    youtube,
-)
+from lingq_videos.transcripts import quality, grouping, languages, macwhisper, subtitles
+from lingq_videos.commands import cli
+from lingq_videos import errors, files, runs, settings, tools
+from lingq_videos.naming import names as naming
+from lingq_videos.sources import youtube
 
 
 def options_for(language, config):

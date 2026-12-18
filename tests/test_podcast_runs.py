@@ -8,7 +8,8 @@ from fake_lingq import COURSE_ID, UploadTestCase
 from fake_podcast import FakePodcastHost, episode
 from helpers import ROOT  # noqa: F401  (makes lingq_videos importable)
 
-from lingq_videos import lingq_api, podcast, upload
+from lingq_videos.lingq import lingq_api, upload
+from lingq_videos.sources import podcast
 
 APPLE_SHOW = "https://podcasts.apple.com/us/podcast/mi-podcast/id647849954"
 OLDEST_FIRST = ["/audio/ep1.mp3", "/audio/ep2.mp3", "/audio/ep3.mp3"]

@@ -6,7 +6,9 @@ from unittest import mock
 
 from helpers import ROOT  # noqa: F401  (makes lingq_videos importable)
 
-from lingq_videos import languages, settings, sources, youtube
+from lingq_videos.transcripts import languages
+from lingq_videos import settings, sources
+from lingq_videos.sources import youtube
 
 COOKIES = ["--cookies-from-browser", "chrome"]
 REAL = languages.resolve_profile("ko")

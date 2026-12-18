@@ -12,11 +12,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import lingq_api, splitting, upload, youtube
-from .errors import WorkflowError
-from .files import AUDIO_SUFFIXES, EXTRAS_FOLDER, REPORT_FILE, read_saved_json
+from . import lingq_api, splitting, upload
+from ..sources import youtube
+from ..errors import WorkflowError
+from ..files import AUDIO_SUFFIXES, EXTRAS_FOLDER, REPORT_FILE, read_saved_json
 from .lingq_api import CourseLesson
-from .settings import Options
+from ..settings import Options
 from .upload import DEFAULT_REQUEST_MB, MIB, Lesson, Target
 
 

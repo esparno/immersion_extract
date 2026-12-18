@@ -4,7 +4,7 @@ import unittest
 
 from helpers import ROOT  # noqa: F401  (makes lingq_videos importable)
 
-from lingq_videos import feeds
+from lingq_videos.sources import feeds
 from lingq_videos.errors import WorkflowError
 
 FEED = """<?xml version="1.0" encoding="UTF-8"?>
