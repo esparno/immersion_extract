@@ -310,7 +310,7 @@ class DownloadRunTests(SplitTestCase):
 
         result = self.run_script("--playlist", PLAYLIST_URL, "--split", "--upload")
 
-        self.assertIn("[1/3] Skipped download, not uploaded:", result.stdout)
+        self.assertIn("Skipped download, not uploaded:", result.stdout)
         self.assertEqual(result.stdout.count("Skipped download, upload complete"), 2)
 
     def test_a_url_list_splits_each_videos_folder_and_uploads_the_parts(self):

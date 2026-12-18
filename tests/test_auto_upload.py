@@ -125,7 +125,7 @@ class RunMessageTests(AutoUploadTestCase):
 
         text = result.stdout
         self.assertEqual(text.count("Upload summary:"), 1)
-        self.assertLess(text.index("Upload summary:"), text.index("[3/3]"))
+        self.assertLess(text.index("Upload summary:"), text.index("[1/1]"))
         self.assertLess(text.index("Run summary:"), text.rstrip().rindex("Success:"))
 
     def test_the_pairs_line_says_downloaded_when_uploading_and_ready_to_import_when_not(self):
@@ -145,9 +145,7 @@ class RunMessageTests(AutoUploadTestCase):
 
         lines = self.skipped_lines(result)
         self.assertEqual(len(lines), 3)
-        self.assertTrue(
-            all(line.startswith("[") and "Skipped download: " in line for line in lines)
-        )
+        self.assertTrue(all(line.startswith("Skipped download: ") for line in lines))
         self.assertNotIn("Skipping", result.stdout)
         self.assertNotIn("already processed", result.stdout.split("Run summary")[0])
 
@@ -159,7 +157,7 @@ class RunMessageTests(AutoUploadTestCase):
         lines = self.skipped_lines(result)
         self.assertEqual(len(lines), 3)
         self.assertTrue(all("Skipped download, upload complete: " in line for line in lines))
-        self.assertIn("[1/3] Skipped download, upload complete: Mi Historia", lines[0])
+        self.assertIn("Skipped download, upload complete: Mi Historia", lines[0])
 
     def test_a_skipped_download_says_not_uploaded_when_the_course_lacks_it(self):
         self.run_script("--playlist", PLAYLIST_URL, "-n", "3", "--no-upload")
@@ -502,10 +500,10 @@ class UploadAllTests(AutoUploadTestCase):
         )
         self.assertLess(
             result.stdout.index("Uploading earlier episodes to LingQ (--upload-all)"),
-            result.stdout.index("[3/3]"),
+            result.stdout.index("[1/1]"),
         )
         self.assertLess(
-            result.stdout.index("[3/3]"),
+            result.stdout.index("[1/1]"),
             result.stdout.index("Uploading this run's episodes to LingQ"),
         )
 

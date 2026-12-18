@@ -285,11 +285,13 @@ class LeftOutTests(PodcastRunTestCase):
 
         self.assertEqual(len(self.audio_requests()), asked)  # none of them was asked about
 
-    def test_a_left_out_episode_does_not_use_up_the_limit(self):
+    def test_a_left_out_episode_uses_up_the_limit_and_the_next_run_goes_on(self):
         self.host.audio_status["/audio/ep1.mp3"] = 403  # the oldest
 
         self.run_script("--pl", self.feed, "--limit", "1")
+        self.assertEqual(self.stems(), [])
 
+        self.run_script("--pl", self.feed, "--limit", "1")
         self.assertEqual(self.stems(), ["Episodio 2"])
 
     def test_an_episode_that_is_not_mp3_or_m4a_is_left_out_without_asking_for_its_audio(self):
@@ -769,6 +771,57 @@ class UrlListRunTests(PodcastRunTestCase):
 
         bulk = self.out / "Mezcla" / "LingQ_Bulk_Import"
         self.assertEqual(len(list(bulk.glob("*.mp3"))), 3)
+
+
+class CounterTests(PodcastRunTestCase):
+    """The [n/total] in front of each episode counts the episodes the run works on."""
+
+    def numbers(self, result):
+        return [line.split()[0] for line in result.stdout.splitlines() if line.startswith("[")]
+
+    def test_the_total_is_the_limit_when_there_is_more_to_do(self):
+        result = self.run_script("--pl", self.feed, "--limit", "2")
+
+        self.assertEqual(self.numbers(result), ["[1/2]", "[2/2]"])
+
+    def test_without_a_limit_the_total_is_everything_to_do(self):
+        result = self.run_script("--pl", self.feed)
+
+        self.assertEqual(self.numbers(result), ["[1/3]", "[2/3]", "[3/3]"])
+
+    def test_a_later_run_starts_again_from_one_with_what_is_left(self):
+        self.run_script("--pl", self.feed, "--limit", "2")
+
+        result = self.run_script("--pl", self.feed, "--limit", "2")
+
+        self.assertEqual(self.numbers(result), ["[1/1]"])
+
+    def test_finished_episodes_are_skipped_without_a_number(self):
+        self.run_script("--pl", self.feed, "--limit", "2")
+
+        result = self.run_script("--pl", self.feed)
+
+        skipped = [line for line in result.stdout.splitlines() if "Skipped download" in line]
+        self.assertEqual(len(skipped), 2)
+        self.assertTrue(all(not line.startswith("[") for line in skipped))
+
+    def test_a_left_out_episode_has_a_number_like_any_other(self):
+        self.host.audio_status["/audio/ep2.mp3"] = 403
+
+        result = self.run_script("--pl", self.feed)
+
+        self.assertEqual(self.numbers(result), ["[1/3]", "[2/3]", "[3/3]"])
+        self.assertIn("Left out:", result.stdout)
+
+    def test_a_url_list_is_counted_the_same_way(self):
+        urls = self.root / "urls.txt"
+        urls.write_text("".join(f"{self.host.url}/audio/ep{n}.mp3\n" for n in (1, 2, 3)))
+
+        first = self.run_script(urls, "--limit", "2")
+        second = self.run_script(urls, "--limit", "2")
+
+        self.assertEqual(self.numbers(first), ["[1/2]", "[2/2]"])
+        self.assertEqual(self.numbers(second), ["[1/1]"])
 
 
 class UploadRunTests(PodcastRunTestCase):

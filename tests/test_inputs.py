@@ -63,7 +63,8 @@ class UrlFileTests(TempDirTestCase):
         )
 
         self.assertEqual(
-            cli.read_url_file(path), ["https://youtube.com/watch?v=a", "https://youtu.be/b"]
+            cli.read_url_entries(path),
+            [("https://youtube.com/watch?v=a", None), ("https://youtu.be/b", None)],
         )
 
     def test_a_title_can_follow_a_link_after_a_bar(self):
@@ -81,7 +82,6 @@ class UrlFileTests(TempDirTestCase):
                 ("https://example.org/c.mp3", None),
             ],
         )
-        self.assertEqual(len(cli.read_url_file(path)), 3)
 
     def test_a_link_with_a_bar_inside_it_is_not_split(self):
         path = self.write("urls.txt", "https://example.org/a|b.mp3\n")
@@ -96,7 +96,7 @@ class UrlFileTests(TempDirTestCase):
         ]
         for path in paths:
             with self.subTest(path=path.name), self.assertRaises(errors.WorkflowError):
-                cli.read_url_file(path)
+                cli.read_url_entries(path)
 
     def test_video_id_is_found_in_common_link_styles(self):
         links = {
@@ -290,34 +290,34 @@ class SavedStateTests(TempDirTestCase):
         )
         tally = runs.Tally()
 
-        self.assertEqual(runs.choose_action(tally, options, "[1/9]", True, "a"), "skip")
+        self.assertEqual(runs.choose_action(tally, options, True, "a"), "skip")
         self.assertEqual(tally.skipped, 1)
-        self.assertEqual(runs.choose_action(tally, options, "[2/9]", False, "b"), "run")
+        self.assertEqual(runs.choose_action(tally, options, False, "b"), "run")
         tally.processed = 2
-        self.assertEqual(runs.choose_action(tally, options, "[3/9]", False, "c"), "stop")
+        self.assertEqual(runs.choose_action(tally, options, False, "c"), "stop")
         # A forced run doesn't skip finished videos, but still stops at the limit.
-        self.assertEqual(runs.choose_action(tally, forced, "[4/9]", True, "d"), "stop")
+        self.assertEqual(runs.choose_action(tally, forced, True, "d"), "stop")
 
     def test_without_a_limit_finished_videos_are_still_skipped_and_nothing_stops_the_run(self):
         options = self.options(limit=None)
         tally = runs.Tally()
         tally.processed = 500
 
-        self.assertEqual(runs.choose_action(tally, options, "[1/9]", True, "a"), "skip")
-        self.assertEqual(runs.choose_action(tally, options, "[2/9]", False, "b"), "run")
+        self.assertEqual(runs.choose_action(tally, options, True, "a"), "skip")
+        self.assertEqual(runs.choose_action(tally, options, False, "b"), "run")
 
     def test_a_rebuild_skips_nothing_but_still_stops_at_the_limit(self):
         rebuild = self.options(rebuild=True, limit=1)
         tally = runs.Tally()
 
-        self.assertEqual(runs.choose_action(tally, rebuild, "[1/9]", True, "a"), "run")
+        self.assertEqual(runs.choose_action(tally, rebuild, True, "a"), "run")
         tally.processed = 1
-        self.assertEqual(runs.choose_action(tally, rebuild, "[2/9]", True, "b"), "stop")
+        self.assertEqual(runs.choose_action(tally, rebuild, True, "b"), "stop")
 
     def test_a_forced_run_without_a_limit_skips_nothing(self):
         forced = settings.Options("ko", [], True, None, "never", ("manual",), "srt", "bulk")
 
-        self.assertEqual(runs.choose_action(runs.Tally(), forced, "[1/9]", True, "a"), "run")
+        self.assertEqual(runs.choose_action(runs.Tally(), forced, True, "a"), "run")
 
     def test_already_processed_depends_on_status_language_and_retry(self):
         failed = {"status": "failed", "language": "ko"}
